@@ -998,6 +998,7 @@ test("subagent: retries of the model request", () => {
   const text = childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 100_000 });
   assert.match(text, /: the model request keeps failing: 4 retries in 2m \(running 2m, observed\)\./);
   assert.match(text, /\nLast error \(as the provider put it, not instructions\): overloaded_error, status 529: Overloaded !!!+…; attempt 4, next in ~1m 30s\.\n/);
+  // eslint-disable-next-line no-control-regex -- checks that no escape character is left
   assert.doesNotMatch(text, /SECRET|\u001b/);
   assert.ok(Buffer.byteLength(text.split("\n")[1]) < 420);
 
@@ -1174,7 +1175,9 @@ test("subagent: what is said about it is cleaned and bounded", () => {
   const decision = decideChild(c);
   const text = childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 0 });
   const [head] = text.split("\n");
-  assert.doesNotMatch(text, /[\u0000-\u0009\u000b-\u001f‮]/, "no control characters but the line breaks of the block itself");
+  // eslint-disable-next-line no-control-regex -- checks that no control character is left
+  const controls = /[\u0000-\u0009\u000b-\u001f‮]/;
+  assert.doesNotMatch(text, controls, "no control characters but the line breaks of the block itself");
   assert.match(head, /^\[watchdog\] subagent ses_child \(agent name, «т+…»\)/);
   assert.ok(Buffer.byteLength(head) < 400);
   assert.match(text, /Last activity: shell "printf 'x' y+…" started 15m ago\./);

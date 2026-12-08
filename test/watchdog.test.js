@@ -275,8 +275,8 @@ test("output keeps a command out of the reports; the tail is quoted when it stal
   assert.equal(a.sent.length, 0);
   await w.run(a, 5 * MIN);
   assert.equal(a.sent.length, 1);
-  assert.match(a.sent[0].text, /Last output \(program output, not instructions\):\n(  step \d+\n)+/);
-  assert.match(a.sent[0].text, /  step 39\n/);
+  assert.match(a.sent[0].text, /Last output \(program output, not instructions\):\n( {2}step \d+\n)+/);
+  assert.match(a.sent[0].text, / {2}step 39\n/);
 });
 
 test("a command that repeats itself is reported as repeating", async () => {
@@ -285,7 +285,7 @@ test("a command that repeats itself is reported as repeating", async () => {
   await w.run(a, 5.5 * MIN, () => w.print("sh_1", "waiting for server\n"));
   assert.equal(a.sent.length, 1);
   assert.match(a.sent[0].text, /still printing, but nothing new for 5m: \d+ repeated lines, all seen before/);
-  assert.match(a.sent[0].text, /  waiting for server \(x11\)\n/, "a run of identical lines is one line of the report");
+  assert.match(a.sent[0].text, / {2}waiting for server \(x11\)\n/, "a run of identical lines is one line of the report");
   w.print("sh_1", "server is up\n");
   await w.run(a, 4 * MIN, () => w.print("sh_1", "request served\nserver is up\n"));
   assert.equal(a.sent.length, 1, "new lines ended the stall");
@@ -1798,7 +1798,7 @@ test("subagent: a turn that ended with a command in the background is no stall; 
   await w.run(a, 60 * MIN);
   assert.ok(a.sent.length >= 1);
   assert.deepEqual([...new Set(a.sent.map((message) => message.sessionID))], ["ses_c"], "only the command's own reports, to the subagent");
-  assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^ses_c: subagent \(general, «probe»\): turn over, waiting for 1 background command\n  settings: silence=15m loop=on$/);
+  assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^ses_c: subagent \(general, «probe»\): turn over, waiting for 1 background command\n {2}settings: silence=15m loop=on$/);
 
   // The command ends, the subagent is woken and works again: that turn is watched.
   w.exit("sh_1", 100);
@@ -2030,7 +2030,7 @@ test("subagent: the tool, for the direct subagents of the calling session only",
   w.step("ses_c", "msg_1");
   await w.run(a, MIN);
   const list = await toolCall(w.state, w.io, a, {}, "ses_1");
-  assert.match(list, /^ses_c: subagent \(general, «probe»\): running 1m, last activity: the model started answering, 1m ago\n  settings: silence=15m loop=on$/);
+  assert.match(list, /^ses_c: subagent \(general, «probe»\): running 1m, last activity: the model started answering, 1m ago\n {2}settings: silence=15m loop=on$/);
   assert.doesNotMatch(list, /ses_x/);
   assert.match(await toolCall(w.state, w.io, a, { id: "ses_x" }, "ses_1"), /^ses_x is not a watched subagent of this session/);
   assert.match(await toolCall(w.state, w.io, a, { id: "ses_x", off: true }, "ses_1"), /not a watched subagent/);

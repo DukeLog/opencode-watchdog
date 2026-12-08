@@ -312,7 +312,9 @@ export function describeSettings(settings) {
 // ---------------------------------------------------------------------------------------------
 // Output lines and novelty
 
+// eslint-disable-next-line no-control-regex -- escape sequences are what is matched here
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g;
+// eslint-disable-next-line no-control-regex -- control characters are what is matched here
 const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 
 export function cleanLine(line) {
@@ -1198,6 +1200,7 @@ export function cleanText(value, max) {
   const text = String(value ?? "")
     .replace(ANSI, "")
     .replace(BIDI, "")
+    // eslint-disable-next-line no-control-regex -- control characters are what is removed here
     .replace(/[\x00-\x1f\x7f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();

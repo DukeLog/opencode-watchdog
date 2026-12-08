@@ -30,6 +30,7 @@ function fakeContext({ directory, options = {}, failHook = false, failTool = fal
     event: {
       subscribe({ types, signal }) {
         ctx.streams.push({ types, signal });
+        // eslint-disable-next-line require-yield -- a stream that stays silent until it is aborted
         return (async function* () {
           await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
         })();
