@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 /** Where guards claim their ids: a directory only its owner can enter, with one part per server. */
 export function defaultClaims(env = process.env) {
   const state = env.XDG_STATE_HOME || join(homedir(), ".local", "state");
-  return join(state, "opencode-shell-watchdog", "claims");
+  return join(state, "opencode-watchdog", "claims");
 }
 
 /**
@@ -96,6 +96,11 @@ export function createIO({ log: logFile = "", claims = defaultClaims() } = {}) {
       const stop = await rm(`${claim}.stop`, { force: true }).then(() => null, (error) => error);
       await rm(`${claim}.pid`, { force: true });
       if (stop) throw stop;
+    },
+
+    /** Something the person running the server should see, whether or not there is a log file. */
+    warn(text) {
+      console.warn(text);
     },
 
     log(entry) {

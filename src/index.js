@@ -1,4 +1,4 @@
-// opencode-shell-watchdog — OpenCode V2 server plugin.
+// opencode-watchdog — OpenCode V2 server plugin.
 //
 // A shell command left running in the background wakes its session only when it exits. This plugin
 // watches the output of every command an agent starts and, when one goes silent or keeps repeating
@@ -15,7 +15,7 @@ const EVENTS = ["shell.created", "shell.exited", "shell.deleted", "session.delet
 
 // Code Mode shows only the first paragraph of a description, cut at about 500 characters. Everything
 // the model has to know before it launches a command is therefore said there, and briefly.
-const TOOL_DESCRIPTION = `Watches shell commands you leave running: when one goes silent or repeats its output, a "[shell-watchdog]" message arrives and you decide to wait or stop it. Set limits at launch with a comment line under a first comment naming the job: "# watchdog: report=5m" (status every 5m), "# watchdog: silence=30m", "# watchdog: kill-runtime=2h kill-silence=20m" (auto-kill, launch only), "# watchdog: off". Call with no arguments to list watched commands, or with "id" to change limits.
+const TOOL_DESCRIPTION = `Watches shell commands you leave running: when one goes silent or repeats its output, a "[watchdog]" message arrives and you decide to wait or stop it. Set limits at launch with a comment line under a first comment naming the job: "# watchdog: report=5m" (status every 5m), "# watchdog: silence=30m", "# watchdog: kill-runtime=2h kill-silence=20m" (auto-kill, launch only), "# watchdog: off". Call with no arguments to list watched commands, or with "id" to change limits.
 
 Every shell command you start is watched. Nothing is killed automatically unless a kill limit was given at launch.
 
@@ -50,12 +50,12 @@ const TOOL_INPUT = {
 };
 
 export default {
-  id: "shell-watchdog",
+  id: "opencode-watchdog",
 
   async setup(ctx) {
     const { options, settings, errors } = parseOptions(ctx.options);
     const io = createIO({ log: options.log });
-    for (const error of errors) console.warn(`[shell-watchdog] option ignored: ${error}`);
+    for (const error of errors) io.warn(`[watchdog] option ignored: ${error}`);
 
     const state = sharedState();
     const inst = {

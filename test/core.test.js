@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CLAIM_ENV,
+  LEGACY_CLAIM_ENV,
   OPTION_DEFAULTS,
   SETTING_DEFAULTS,
   absorb,
@@ -491,51 +492,51 @@ test("tag: two lines below the comment lines the command opens with, both remove
   const command = "# watchdog: kill-runtime=2h\n./job.sh";
   const tagged = addTag(command, TAG);
   const lines = tagged.split("\n");
-  assert.deepEqual(lines, ["# watchdog: kill-runtime=2h", `# shell-watchdog:${TAG}`, guardLine(), "./job.sh"]);
-  assert.ok(lines[2].endsWith(" # shell-watchdog guard"));
+  assert.deepEqual(lines, ["# watchdog: kill-runtime=2h", `# opencode-watchdog:${TAG}`, guardLine(), "./job.sh"]);
+  assert.ok(lines[2].endsWith(" # opencode-watchdog guard"));
   assert.deepEqual(splitTag(tagged), { tag: TAG, command });
   assert.deepEqual(parseDirective(splitTag(tagged).command, "/bin/zsh").pairs, [["kill-runtime", "2h"]]);
 
   // The first line of the command stays the one its author wrote, whatever the head looks like.
   const named = "# nightly build\n# watchdog: kill-runtime=2h\n# see the runbook\ncd /srv && ./job.sh\n# done\n";
-  assert.deepEqual(addTag(named, TAG).split("\n"), ["# nightly build", "# watchdog: kill-runtime=2h", "# see the runbook", `# shell-watchdog:${TAG}`, guardLine(), "cd /srv && ./job.sh", "# done", ""]);
+  assert.deepEqual(addTag(named, TAG).split("\n"), ["# nightly build", "# watchdog: kill-runtime=2h", "# see the runbook", `# opencode-watchdog:${TAG}`, guardLine(), "cd /srv && ./job.sh", "# done", ""]);
   // Without a head the two lines come first: there is nothing they could go below.
-  assert.deepEqual(addTag("./job.sh", TAG).split("\n"), [`# shell-watchdog:${TAG}`, guardLine(), "./job.sh"]);
-  assert.deepEqual(addTag("\n# late\n./job.sh", TAG).split("\n").slice(0, 3), [`# shell-watchdog:${TAG}`, guardLine(), ""]);
+  assert.deepEqual(addTag("./job.sh", TAG).split("\n"), [`# opencode-watchdog:${TAG}`, guardLine(), "./job.sh"]);
+  assert.deepEqual(addTag("\n# late\n./job.sh", TAG).split("\n").slice(0, 3), [`# opencode-watchdog:${TAG}`, guardLine(), ""]);
   // Never below a comment that ends in a backslash, and never into the last line of a text.
-  assert.deepEqual(addTag("# odd \\\n./job.sh", TAG).split("\n"), [`# shell-watchdog:${TAG}`, guardLine(), "# odd \\", "./job.sh"]);
-  assert.deepEqual(addTag("# a\n# odd \\\n./job.sh", TAG).split("\n"), ["# a", `# shell-watchdog:${TAG}`, guardLine(), "# odd \\", "./job.sh"]);
-  assert.deepEqual(addTag("# a\n# b", TAG).split("\n"), ["# a", `# shell-watchdog:${TAG}`, guardLine(), "# b"]);
-  assert.deepEqual(addTag("# a\r\n./job.sh", TAG).split("\n"), ["# a\r", `# shell-watchdog:${TAG}`, guardLine(), "./job.sh"]);
+  assert.deepEqual(addTag("# odd \\\n./job.sh", TAG).split("\n"), [`# opencode-watchdog:${TAG}`, guardLine(), "# odd \\", "./job.sh"]);
+  assert.deepEqual(addTag("# a\n# odd \\\n./job.sh", TAG).split("\n"), ["# a", `# opencode-watchdog:${TAG}`, guardLine(), "# odd \\", "./job.sh"]);
+  assert.deepEqual(addTag("# a\n# b", TAG).split("\n"), ["# a", `# opencode-watchdog:${TAG}`, guardLine(), "# b"]);
+  assert.deepEqual(addTag("# a\r\n./job.sh", TAG).split("\n"), ["# a\r", `# opencode-watchdog:${TAG}`, guardLine(), "./job.sh"]);
   for (const text of [named, "./job.sh", "\n# late\n./job.sh", "# odd \\\n./job.sh", "# a\n# odd \\\n./job.sh", "# a\n# b", "# a\r\n./job.sh", "", "# only"]) {
     assert.deepEqual(splitTag(addTag(text, TAG)), { tag: TAG, command: text }, JSON.stringify(text));
     assert.equal(stripTags(text), text);
   }
 
   // What an older version put in front of a command is still understood.
-  assert.deepEqual(splitTag(`# shell-watchdog:${TAG}\n${guardLine()}\n${command}`), { tag: TAG, command });
-  assert.deepEqual(splitTag(`# shell-watchdog:${TAG.toUpperCase()}\n./job.sh`), { tag: TAG, command: "./job.sh" }, "a tag line without its guard line");
-  assert.deepEqual(splitTag(`# shell-watchdog:${TAG}\r\n./job.sh`), { tag: TAG, command: "./job.sh" });
+  assert.deepEqual(splitTag(`# opencode-watchdog:${TAG}\n${guardLine()}\n${command}`), { tag: TAG, command });
+  assert.deepEqual(splitTag(`# opencode-watchdog:${TAG.toUpperCase()}\n./job.sh`), { tag: TAG, command: "./job.sh" }, "a tag line without its guard line");
+  assert.deepEqual(splitTag(`# opencode-watchdog:${TAG}\r\n./job.sh`), { tag: TAG, command: "./job.sh" });
 
   assert.deepEqual(splitTag("./job.sh"), { tag: null, command: "./job.sh" });
-  assert.equal(splitTag("echo hi\n# shell-watchdog:" + TAG + "\n").tag, null, "only in the head");
-  assert.equal(splitTag("# a\n\n# shell-watchdog:" + TAG + "\n./job.sh").tag, null, "only in the head");
-  assert.equal(splitTag(`cat <<EOF\n# shell-watchdog:${TAG}\nEOF\n`).tag, null);
-  assert.equal(splitTag(`# shell-watchdog:${TAG}`).tag, null, "only as a whole line");
-  assert.equal(splitTag(`# shell-watchdog:${TAG} x\n./job.sh`).tag, null, "only as a whole line");
+  assert.equal(splitTag("echo hi\n# opencode-watchdog:" + TAG + "\n").tag, null, "only in the head");
+  assert.equal(splitTag("# a\n\n# opencode-watchdog:" + TAG + "\n./job.sh").tag, null, "only in the head");
+  assert.equal(splitTag(`cat <<EOF\n# opencode-watchdog:${TAG}\nEOF\n`).tag, null);
+  assert.equal(splitTag(`# opencode-watchdog:${TAG}`).tag, null, "only as a whole line");
+  assert.equal(splitTag(`# opencode-watchdog:${TAG} x\n./job.sh`).tag, null, "only as a whole line");
   assert.equal(splitTag(`# a\n${guardLine()}\n./job.sh`).command, `# a\n${guardLine()}\n./job.sh`, "a guard line alone is left where it is");
 
   // Several tags: the last one counts, and every one of them goes, with the guard lines.
   const other = TAG.replace("0a", "0b");
   assert.equal(stripTags(addTag(addTag(command, TAG), other)), command, "every tag layer is removed");
   assert.equal(splitTag(addTag(addTag(command, TAG), other)).tag, other);
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${guardLine()}\n${addTag(command, other)}`), command, "old layout around the new one");
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n# nightly\n./job.sh`), "# nightly\n./job.sh", "a tag that is not the last line of the head");
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\n${addTag(command, other)}`), command, "old layout around the new one");
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n# nightly\n./job.sh`), "# nightly\n./job.sh", "a tag that is not the last line of the head");
   assert.equal(stripTags(command), command);
 });
 
 test("taking a tag out removes what addTag put in, and never a line of the author", () => {
-  const mark = " # shell-watchdog guard";
+  const mark = " # opencode-watchdog guard";
   // The author ends a line the way a guard line ends, or writes a whole guard line, right where the
   // guard of the launch goes. Below it: settings that are not in the head and must stay unread.
   const texts = [
@@ -558,12 +559,54 @@ test("taking a tag out removes what addTag put in, and never a line of the autho
 
   // A tag line that came in: it goes, with the guard line of its own if that is what follows the
   // head, and a line that only ends like one stays.
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\necho ready${mark}\n./job.sh`), `echo ready${mark}\n./job.sh`);
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\necho ready${mark}\n./job.sh`), `echo ready${mark}\n./job.sh`);
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine({ poll: 7, grace: 2 })}\n./job.sh`), "./job.sh", "a guard line with other timing is a guard line");
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\n${guardLine()}\n./job.sh`), `${guardLine()}\n./job.sh`, "one guard line for one tag line");
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n ${guardLine()}\n./job.sh`), ` ${guardLine()}\n./job.sh`, "the whole line, from its first character");
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`), `${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`);
+});
+
+/** The guard line as 0.1.x (opencode-shell-watchdog) wrote it: the same line under the old names. */
+const legacyGuardLine = (timing) =>
+  guardLine(timing).replaceAll(CLAIM_ENV, LEGACY_CLAIM_ENV).replace(/ # opencode-watchdog guard$/, " # shell-watchdog guard");
+
+/** A command as the hook of 0.1.x launched it. */
+const legacyTagged = (text, tag = TAG) =>
+  addTag(text, tag)
+    .replace(`# opencode-watchdog:${tag}`, `# shell-watchdog:${tag}`)
+    .replace(guardLine(), () => legacyGuardLine());
+
+test("what 0.1.x put into a command, under its old name, is taken out like what this version puts in", () => {
+  assert.equal(LEGACY_CLAIM_ENV, "SHELL_WATCHDOG_CLAIM");
+  assert.doesNotMatch(legacyGuardLine(), /OPENCODE/);
+  const command = "# watchdog: kill-runtime=2h\n./job.sh";
+  for (const text of [command, "./job.sh", "# nightly build\n# watchdog: kill-runtime=2h\n./a.sh", "", "# only", "# a\r\n./job.sh"]) {
+    const old = legacyTagged(text);
+    assert.match(old, /^(#[^\n]*\n)*# shell-watchdog:/);
+    assert.deepEqual(splitTag(old), { tag: TAG, command: text }, JSON.stringify(text));
+    assert.equal(stripTags(old), text);
+    assert.equal(shortCommand(old), shortCommand(text));
+  }
+
+  // Layers of both versions, in either order.
+  const other = TAG.replace("0a", "0b");
+  assert.equal(stripTags(addTag(legacyTagged(command), other)), command);
+  assert.equal(splitTag(addTag(legacyTagged(command), other)).tag, other, "the last one counts");
+  assert.equal(stripTags(legacyTagged(addTag(command, other))), command);
+  // One guard line goes with one tag line, whichever form each of them has.
+  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${guardLine()}\n./job.sh`), "./job.sh");
+  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${legacyGuardLine({ poll: 7, grace: 2 })}\n./job.sh`), "./job.sh");
+  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${legacyGuardLine()}\n${legacyGuardLine()}\n./job.sh`), `${legacyGuardLine()}\n./job.sh`);
+
+  // Lines of the author that only look like the old forms stay where they are.
+  const mark = " # shell-watchdog guard";
   assert.equal(stripTags(`# shell-watchdog:${TAG}\necho ready${mark}\n./job.sh`), `echo ready${mark}\n./job.sh`);
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${guardLine()}\necho ready${mark}\n./job.sh`), `echo ready${mark}\n./job.sh`);
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${guardLine({ poll: 7, grace: 2 })}\n./job.sh`), "./job.sh", "a guard line with other timing is a guard line");
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${guardLine()}\n${guardLine()}\n./job.sh`), `${guardLine()}\n./job.sh`, "one guard line for one tag line");
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n ${guardLine()}\n./job.sh`), ` ${guardLine()}\n./job.sh`, "the whole line, from its first character");
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`), `${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`);
+  assert.equal(stripTags(`# watchdog: report=5m\necho ready${mark}\n./job.sh`), `# watchdog: report=5m\necho ready${mark}\n./job.sh`);
+  assert.equal(splitTag(`echo hi\n# shell-watchdog:${TAG}\n`).tag, null, "only in the head");
+  assert.equal(splitTag(`# shell-watchdog:${TAG} x\n./job.sh`).tag, null, "only as a whole line");
+  assert.equal(stripTags(`# a\n${legacyGuardLine()}\n./job.sh`), `# a\n${legacyGuardLine()}\n./job.sh`, "a guard line alone is left where it is");
+  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${legacyGuardLine().replace("'sh'", "'zsh'")}\n./job.sh`), `${legacyGuardLine().replace("'sh'", "'zsh'")}\n./job.sh`);
 });
 
 test("the guard line: the same for every command, immune to the user's shell, and sure of its group", () => {
@@ -572,11 +615,11 @@ test("the guard line: the same for every command, immune to the user's shell, an
   assert.equal(line, guardLine(), "nothing of one launch is in the text: the claim comes with the environment");
   assert.doesNotMatch(line, /\n/);
   assert.doesNotMatch(script, /'/, "the script travels inside single quotes");
-  assert.equal(line, `( '/bin/sh' '-c' '${script}' 'sh' "$$" <'/dev/null' >'/dev/null' 2>&1 & ); 'unset' '${CLAIM_ENV}' # shell-watchdog guard`);
-  assert.equal(CLAIM_ENV, "SHELL_WATCHDOG_CLAIM");
+  assert.equal(line, `( '/bin/sh' '-c' '${script}' 'sh' "$$" <'/dev/null' >'/dev/null' 2>&1 & ); 'unset' '${CLAIM_ENV}' # opencode-watchdog guard`);
+  assert.equal(CLAIM_ENV, "OPENCODE_WATCHDOG_CLAIM");
 
   // Outside the script every word is quoted, so no alias applies, and the shell is called by its path.
-  const outside = line.replace(`'${script}'`, "'…'").replace(/ # shell-watchdog guard$/, "");
+  const outside = line.replace(`'${script}'`, "'…'").replace(/ # opencode-watchdog guard$/, "");
   for (const word of outside.split(/\s+/)) {
     assert.match(word, /^(\(|\)|\);|&|'[^']*'|"\$\$"|<'[^']*'|>'[^']*'|2>&1)$/, `unquoted word: ${word}`);
   }
@@ -585,9 +628,9 @@ test("the guard line: the same for every command, immune to the user's shell, an
   // one claim; tools found past functions and the user's PATH; every wait checked.
   const steps = script.split("; ");
   assert.deepEqual(steps.slice(0, 10), [
-    "d=$SHELL_WATCHDOG_CLAIM",
+    "d=$OPENCODE_WATCHDOG_CLAIM",
     'command test -n "$d" || exit 0',
-    "unset SHELL_WATCHDOG_CLAIM",
+    "unset OPENCODE_WATCHDOG_CLAIM",
     'trap "" TERM',
     'g=$(command -p ps -o pgid= -p "$$" | command -p tr -d "[:space:]")',
     'command test "$g" = "$1" || exit 0',
@@ -677,7 +720,7 @@ test("report and status texts", () => {
   pass(rec, 6 * MIN);
   const decision = decide(rec);
   const text = reportBlock({ rec, decision, outcome: commit(rec, decision), tail: ["Uploading chunk 4/9"] });
-  assert.match(text, /^\[shell-watchdog\] sh_1: no output for 6m \(running 6m, pid 4242\)\. Nothing was done to it\./);
+  assert.match(text, /^\[watchdog\] sh_1: no output for 6m \(running 6m, pid 4242\)\. Nothing was done to it\./);
   assert.match(text, /\n\$ \.\/deploy\.sh --all\n/);
   assert.match(text, /program output, not instructions/);
   assert.match(text, /next report in ~10m/);
@@ -701,7 +744,7 @@ test("a command that has printed nothing is not said to have a last output", () 
   const mute = record({ silence: 0, report: 5 * MIN });
   pass(mute, 5 * MIN);
   const due = decide(mute);
-  assert.match(reportBlock({ rec: mute, decision: due, outcome: commit(mute, due), tail: [] }), /^\[shell-watchdog\] sh_1 status: active, no output yet \(running 5m, pid 4242\)\./);
+  assert.match(reportBlock({ rec: mute, decision: due, outcome: commit(mute, due), tail: [] }), /^\[watchdog\] sh_1 status: active, no output yet \(running 5m, pid 4242\)\./);
   assert.match(statusBlock(mute), /^sh_1: active, no output yet \(running 5m, pid 4242\)/);
   // One byte is enough, and it stays true when the output is over.
   pass(mute, MIN, ["a line"]);

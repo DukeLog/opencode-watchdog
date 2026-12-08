@@ -569,9 +569,9 @@ export function killReason(rec) {
 // outside: pids are given out again, and what `ps` says is already old when it is read. Instead, a
 // command that is launched with a kill limit gets two lines and one variable in its environment:
 //
-//     # shell-watchdog:<id>                  a random id, new for every launch
-//     ( '/bin/sh' '-c' '…' … & ); … # shell-watchdog guard
-//     SHELL_WATCHDOG_CLAIM=<claims>/<id>     in the environment of that one launch
+//     # opencode-watchdog:<id>                  a random id, new for every launch
+//     ( '/bin/sh' '-c' '…' … & ); … # opencode-watchdog guard
+//     OPENCODE_WATCHDOG_CLAIM=<claims>/<id>     in the environment of that one launch
 //
 // The two lines go below the head of the command (the comment lines it opens with), so they still run
 // before anything of the command does, and the first line of the command stays the one its author
@@ -601,10 +601,14 @@ export function killReason(rec) {
 //
 // The guard is started from a subshell that exits at once, so it is not a job of the command: `wait`,
 // `jobs` and `$!` do not see it. It leaves when the command's shell is gone or its claim is removed.
-const TAG_PREFIX = "# shell-watchdog:";
-const TAG_LINE = /^# shell-watchdog:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-const GUARD_MARK = " # shell-watchdog guard";
-export const CLAIM_ENV = "SHELL_WATCHDOG_CLAIM";
+const TAG_PREFIX = "# opencode-watchdog:";
+const GUARD_MARK = " # opencode-watchdog guard";
+export const CLAIM_ENV = "OPENCODE_WATCHDOG_CLAIM";
+// The same under the name of 0.1.x (opencode-shell-watchdog). Never put in, always taken out: an id is
+// never taken from input, whichever version's name it carries.
+export const LEGACY_CLAIM_ENV = "SHELL_WATCHDOG_CLAIM";
+const LEGACY_GUARD_MARK = " # shell-watchdog guard";
+const TAG_LINE = /^# (?:opencode|shell)-watchdog:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 export const GUARD_POLL = 3;
 export const GUARD_GRACE = 5;
 
@@ -632,20 +636,27 @@ export function guardScript({ poll = GUARD_POLL, grace = GUARD_GRACE } = {}) {
   ].join("; ");
 }
 
-const guardAround = (script) => `( '/bin/sh' '-c' '${script}' 'sh' "$$" <'/dev/null' >'/dev/null' 2>&1 & ); 'unset' '${CLAIM_ENV}'${GUARD_MARK}`;
+const guardAround = (script, env = CLAIM_ENV, mark = GUARD_MARK) =>
+  `( '/bin/sh' '-c' '${script}' 'sh' "$$" <'/dev/null' >'/dev/null' 2>&1 & ); 'unset' '${env}'${mark}`;
 
 /** The line that starts the guard of a command and takes the claim out of the command's own environment. */
 export function guardLine(timing) {
   return guardAround(guardScript(timing));
 }
 
-// A whole line as guardLine() makes it, whatever its script says. Told by all of its text, not by how
-// it ends: a line of the command's author is never taken for one.
-const GUARD_LINE = new RegExp(
-  `^${guardAround("\0")
-    .split("\0")
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("[^'\\n]*")}\\r?\\n`,
+// A whole line as guardLine() makes it, whatever its script says, in this version's form or in that of
+// 0.1.x. Told by all of its text, not by how it ends: a line of the command's author is never taken for one.
+const GUARD_LINES = [
+  [CLAIM_ENV, GUARD_MARK],
+  [LEGACY_CLAIM_ENV, LEGACY_GUARD_MARK],
+].map(
+  ([env, mark]) =>
+    new RegExp(
+      `^${guardAround("\0", env, mark)
+        .split("\0")
+        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("[^'\\n]*")}\\r?\\n`,
+    ),
 );
 
 /** The head of a command as whole lines, each with its place in the text; `end` is past the newline. */
@@ -671,7 +682,8 @@ export function addTag(command, tag, timing) {
 
 /**
  * Takes the tag lines out of a command: { tag, command }. tag is null when there is none. A tag is a
- * whole line of the head; when there are several, the last one counts and all of them go. With every
+ * whole line of the head, under this version's name or that of 0.1.x; when there are several, the
+ * last one counts and all of them go. With every
  * tag line goes one guard line, if it is what follows the head, and never a line more: what
  * addTag() put in comes out, and nothing else does.
  */
@@ -691,7 +703,7 @@ export function splitTag(command) {
   if (tag === null) return { tag: null, command: text };
   let rest = text.slice(head.at(-1).end);
   for (; tags > 0; tags--) {
-    const guard = GUARD_LINE.exec(rest);
+    const guard = GUARD_LINES.map((pattern) => pattern.exec(rest)).find(Boolean);
     if (!guard) break;
     rest = rest.slice(guard[0].length);
   }
@@ -722,7 +734,7 @@ const TAIL_LINE = 200;
 const NOTES_CAP = 300;
 const OMITTED_CAP = 200;
 export const MESSAGE_CAP = 6000;
-const TAG = "[shell-watchdog]";
+const TAG = "[watchdog]";
 
 const bytes = (text) => Buffer.byteLength(text, "utf8");
 

@@ -8,6 +8,7 @@ import {
   CLAIM_ENV,
   DAY,
   KILL_SETTINGS,
+  LEGACY_CLAIM_ENV,
   absorb,
   addTag,
   applySettings,
@@ -40,7 +41,9 @@ import {
 
 // Bump the number when the shape of the state changes: a reloaded plugin must not inherit a state
 // it does not understand.
-const KEY = Symbol.for("opencode-shell-watchdog/state-8");
+const KEY = Symbol.for("opencode-watchdog/state-1");
+// The state of 0.1.x, which was called opencode-shell-watchdog. See legacyAlive().
+const LEGACY_KEY = Symbol.for("opencode-shell-watchdog/state-8");
 
 const MAX_READ = 256 * 1024;
 const MAX_LINE = 64 * 1024;
@@ -71,6 +74,7 @@ export function createState() {
     notices: new Map(), // sessionID -> [{ text, at, dir, workspace }]: what happened to kill limits
     sessions: new Map(), // sessionID -> { wakes, sentWall, sentObs, missing }
     instances: new Set(),
+    legacy: { waiting: false, warned: false }, // see waiting()
     obs: 0, // observed milliseconds, gaps excluded
     lastTick: null,
     lock: null,
@@ -79,6 +83,47 @@ export function createState() {
 
 export function sharedState() {
   return (globalThis[KEY] ??= createState());
+}
+
+// ---------------------------------------------------------------------------------------------
+// An older version in the same process
+//
+// A server that takes the update without a restart may have 0.1.x (opencode-shell-watchdog) loaded
+// beside this version for a while, or for good if the old entry stays in opencode.json. Both would
+// watch the same commands and report them twice. So while an instance of 0.1.x is alive, this version
+// watches nothing: events, ticks and the launch hook are ignored. It looks again on every event and
+// tick, and takes over as soon as the old one is gone. Commands started before that are not seen,
+// as after a restart.
+
+/** Is an instance of 0.1.x alive in this process? */
+export function legacyAlive(scope = globalThis) {
+  try {
+    const instances = scope[LEGACY_KEY]?.instances;
+    if (!instances || typeof instances[Symbol.iterator] !== "function") return false;
+    for (const inst of instances) if (inst && !inst.disposed) return true;
+  } catch {
+    // A state this version does not understand is not taken for a live instance.
+  }
+  return false;
+}
+
+const LEGACY_WARNING =
+  "[watchdog] opencode-shell-watchdog 0.1.x is loaded in this server too; opencode-watchdog waits until it is gone and watches nothing meanwhile. Replace the old entry in opencode.json with the new one (do not add a second) and restart OpenCode.";
+
+export const LEGACY_TOOL_TEXT =
+  "Nothing is watched by this version yet: an older one, opencode-shell-watchdog 0.1.x, is still loaded in this server and watches the commands itself. Ask the human to replace its entry in opencode.json with opencode-watchdog and to restart OpenCode.";
+
+/** Whether this version has to stay out of the way of 0.1.x right now. Says so once, in the log too. */
+export function waiting(state, io) {
+  const alive = legacyAlive();
+  if (alive && !state.legacy.warned) {
+    state.legacy.warned = true;
+    io.warn?.(LEGACY_WARNING);
+    io.log({ kind: "legacy-waiting" });
+  }
+  if (!alive && state.legacy.waiting) io.log({ kind: "legacy-gone" });
+  state.legacy.waiting = alive;
+  return alive;
 }
 
 
@@ -96,6 +141,7 @@ export function ownerOf(state, target) {
 
 export function addInstance(state, io, inst) {
   state.instances.add(inst);
+  waiting(state, io);
   for (const [id, entry] of state.pending) {
     if (!sameLocation(inst, entry.raw)) continue;
     state.pending.delete(id);
@@ -129,12 +175,16 @@ function log(state, io, target, entry) {
 /**
  * The `create.before` hook: a command launched with a kill limit gets a guard, and the guard gets the
  * path of its claim through the environment of this one launch (see core.js). Whatever came in is
- * cleared first, in the text and in the environment: an id is never taken from input.
+ * cleared first, in the text and in the environment, in this version's form and in that of 0.1.x: an
+ * id is never taken from input. While 0.1.x is alive the launch is left to it, untouched.
  */
 export function beforeCreate(state, io, inst, event, newTag) {
-  if (inst.disposed || typeof event?.command !== "string") return;
+  if (inst.disposed || typeof event?.command !== "string" || waiting(state, io)) return;
   const env = event.env && typeof event.env === "object" ? event.env : null;
-  if (env) delete env[CLAIM_ENV];
+  if (env) {
+    delete env[CLAIM_ENV];
+    delete env[LEGACY_CLAIM_ENV];
+  }
   const command = stripTags(event.command);
   if (command !== event.command) event.command = command;
   if (!inst.claims || !env || !wantsTag(command, event.shell, inst.settings, io.platform)) return;
@@ -147,6 +197,7 @@ export function beforeCreate(state, io, inst, event, newTag) {
 }
 
 export function handleEvent(state, io, event) {
+  if (waiting(state, io)) return;
   const data = event?.data ?? {};
   switch (event?.type) {
     case "shell.created":
@@ -334,7 +385,7 @@ function notify(state, target, text) {
  * side effect, so a stale pass can neither send nor release someone else's lock.
  */
 export async function tick(state, io, inst) {
-  if (inst.disposed) return false;
+  if (inst.disposed || waiting(state, io)) return false;
   const tickMs = tickOf(state);
   const mono = io.mono();
   if (state.lock && mono - state.lock.since < 4 * tickMs) return false;
@@ -743,6 +794,7 @@ function listText(state, inst, sessionID) {
 
 /** The `watchdog` tool: status and per-command settings, for the commands of the calling session only. */
 export async function toolCall(state, io, inst, input, sessionID) {
+  if (waiting(state, io)) return LEGACY_TOOL_TEXT;
   const args = input && typeof input === "object" ? input : {};
   const given = Object.keys(args).filter((key) => args[key] !== undefined && args[key] !== null);
   const id = typeof args.id === "string" ? args.id.trim() : "";

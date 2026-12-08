@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLAIM_ENV, addTag, createRecord, guardLine, parseOptions, splitTag } from "../src/core.js";
-import { addInstance, beforeCreate, createState, handleEvent, ownerOf, removeInstance, takeLines, tick, toolCall } from "../src/watchdog.js";
+import { CLAIM_ENV, LEGACY_CLAIM_ENV, addTag, createRecord, guardLine, parseOptions, splitTag } from "../src/core.js";
+import { LEGACY_TOOL_TEXT, addInstance, beforeCreate, createState, handleEvent, legacyAlive, ownerOf, removeInstance, takeLines, tick, toolCall } from "../src/watchdog.js";
 
 const MIN = 60_000;
 const TICK = 30_000;
@@ -31,6 +31,7 @@ function world() {
     cancelled: [],
     dropped: [],
     logs: [],
+    warnings: [],
     sessions: new Map(),
     statGate: null,
     readGate: null,
@@ -102,6 +103,7 @@ function world() {
       w.claims.delete(claim);
       w.dropped.push(claim);
     },
+    warn: (text) => void w.warnings.push(text),
     log: (entry) => void w.logs.push(entry),
   };
 
@@ -205,7 +207,7 @@ test("a silent command is reported to its idle session, then with backoff", asyn
   await w.run(a, TICK);
   assert.equal(a.sent.length, 1);
   assert.deepEqual({ ...a.sent[0], text: undefined }, { sessionID: "ses_1", delivery: "queue", resume: true, text: undefined });
-  assert.match(a.sent[0].text, /^\[shell-watchdog\] sh_1: no output for 5m \(running 5m, pid 100\)/);
+  assert.match(a.sent[0].text, /^\[watchdog\] sh_1: no output for 5m \(running 5m, pid 100\)/);
   assert.match(a.sent[0].text, /Output so far: \(none\)/);
 
   await w.run(a, 9.5 * MIN);
@@ -258,7 +260,7 @@ test("several stalled commands of a session go out as one message", async () => 
   w.shell("sh_2", { pid: 200, command: "./other.sh" });
   await w.run(a, 5 * MIN);
   assert.equal(a.sent.length, 1);
-  assert.match(a.sent[0].text, /sh_1: no output[\s\S]*\n\n\[shell-watchdog\] sh_2: no output/);
+  assert.match(a.sent[0].text, /sh_1: no output[\s\S]*\n\n\[watchdog\] sh_2: no output/);
 });
 
 test("an exited command is forgotten and cannot be revived by a late event", async () => {
@@ -664,7 +666,7 @@ test("kill: what a launch with a limit gets: two lines below its opening comment
   const { w, a } = await started();
   const event = { command: KILL_COMMAND, shell: "/bin/zsh", env: { PATH: "/bin", [CLAIM_ENV]: "/somebody/else" } };
   beforeCreate(w.state, w.io, a, event, w.newTag);
-  assert.equal(event.command, `# watchdog: kill-silence=2m silence=off\n# shell-watchdog:${FIRST_TAG}\n${guardLine()}\n./job.sh`);
+  assert.equal(event.command, `# watchdog: kill-silence=2m silence=off\n# opencode-watchdog:${FIRST_TAG}\n${guardLine()}\n./job.sh`);
   assert.equal(event.command, addTag(KILL_COMMAND, FIRST_TAG));
   assert.deepEqual(splitTag(event.command), { tag: FIRST_TAG, command: KILL_COMMAND });
   assert.deepEqual(event.env, { PATH: "/bin", [CLAIM_ENV]: FIRST_CLAIM }, "the claim of this launch, not one that came in");
@@ -686,7 +688,7 @@ test("kill: a command that opens with its name keeps it as the first line, and i
   const command = "# nightly build\n# watchdog: kill-runtime=3m silence=off\n./job.sh";
   const event = { command, shell: "/bin/zsh", env: { PATH: "/bin" } };
   beforeCreate(w.state, w.io, a, event, w.newTag);
-  assert.deepEqual(event.command.split("\n"), ["# nightly build", "# watchdog: kill-runtime=3m silence=off", `# shell-watchdog:${FIRST_TAG}`, guardLine(), "./job.sh"]);
+  assert.deepEqual(event.command.split("\n"), ["# nightly build", "# watchdog: kill-runtime=3m silence=off", `# opencode-watchdog:${FIRST_TAG}`, guardLine(), "./job.sh"]);
   w.state.issued.clear();
   w.tags = 0;
 
@@ -989,7 +991,7 @@ test("commands without a kill limit are started exactly as they were given", asy
 
 test("kill: a line of the author that looks like the guard line opens no settings below it", async () => {
   const { w, a } = await started();
-  const command = "# watchdog: kill-silence=1h silence=off\necho ready # shell-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
+  const command = "# watchdog: kill-silence=1h silence=off\necho ready # opencode-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
   const event = { command, shell: "/bin/zsh", env: {} };
   beforeCreate(w.state, w.io, a, event, w.newTag);
   assert.deepEqual(splitTag(event.command), { tag: FIRST_TAG, command });
@@ -1057,7 +1059,7 @@ test("a plugin update on a running server: what the older version made of a comm
   // used up and could not be had again, so it is carried over. The settings are read again all the
   // same - here the older version is one that took a limit from below the head.
   const kept = await started();
-  const below = "# watchdog: kill-silence=1h silence=off\necho ready # shell-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
+  const below = "# watchdog: kill-silence=1h silence=off\necho ready # opencode-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
   const belowText = launch(kept.w, kept.a, below);
   const firstTag = splitTag(belowText).tag;
   const firstClaim = kept.w.state.issued.get(firstTag).claim;
@@ -1403,4 +1405,100 @@ test("tool: a setting changed while a report is being prepared cancels that repo
   w.getGate = null;
   await running;
   assert.equal(a.sent.length, 0);
+});
+
+// --- An older version alongside ----------------------------------------------------------------------
+
+const LEGACY_KEY = Symbol.for("opencode-shell-watchdog/state-8");
+
+/** A command as the hook of 0.1.x launched it: tag line and guard line under the old names. */
+function legacyTagged(command, tag) {
+  const legacyLine = guardLine().replaceAll(CLAIM_ENV, LEGACY_CLAIM_ENV).replace(/ # opencode-watchdog guard$/, " # shell-watchdog guard");
+  return addTag(command, tag)
+    .replace(`# opencode-watchdog:${tag}`, `# shell-watchdog:${tag}`)
+    .replace(guardLine(), () => legacyLine);
+}
+
+test("what counts as a live instance of 0.1.x", () => {
+  const scope = {};
+  assert.equal(legacyAlive(scope), false);
+  scope[LEGACY_KEY] = {};
+  assert.equal(legacyAlive(scope), false);
+  scope[LEGACY_KEY] = { instances: new Set() };
+  assert.equal(legacyAlive(scope), false, "every one of them removed");
+  scope[LEGACY_KEY].instances.add({ disposed: true });
+  assert.equal(legacyAlive(scope), false, "disposed, not yet removed");
+  scope[LEGACY_KEY].instances.add({ disposed: false });
+  assert.equal(legacyAlive(scope), true);
+  for (const odd of [{ instances: 5 }, { instances: null }, { get instances() { throw new Error("odd"); } }]) {
+    scope[LEGACY_KEY] = odd;
+    assert.equal(legacyAlive(scope), false, "a state this version does not understand");
+  }
+});
+
+test("while 0.1.x is alive in the process this version watches nothing, and takes over when it is gone", async () => {
+  const old = { disposed: false };
+  globalThis[LEGACY_KEY] = { instances: new Set([old]) };
+  try {
+    const w = world();
+    const a = w.instance("/a");
+    w.session("ses_1");
+    assert.equal(w.warnings.length, 1, "said at once, when the instance is added");
+    assert.match(w.warnings[0], /^\[watchdog\] opencode-shell-watchdog 0\.1\.x is loaded in this server too/);
+
+    // A launch is left to the old version, exactly as it comes.
+    const launch = () => ({ command: legacyTagged(KILL_COMMAND, FIRST_TAG), shell: "/bin/zsh", env: { [LEGACY_CLAIM_ENV]: "/old/claim" } });
+    const event = launch();
+    beforeCreate(w.state, w.io, a, event, w.newTag);
+    assert.deepEqual(event, launch());
+    assert.equal(w.state.issued.size, 0);
+
+    // Events are ignored, ticks do nothing, the tool says why.
+    w.shell("sh_1", { pid: 100 });
+    assert.equal(w.state.shells.size + w.state.pending.size + w.state.done.size, 0);
+    w.advance(TICK);
+    assert.equal(await tick(w.state, w.io, a), false);
+    await w.run(a, 10 * MIN);
+    assert.equal(a.sent.length, 0);
+    assert.equal(await toolCall(w.state, w.io, a, {}, "ses_1"), LEGACY_TOOL_TEXT);
+    assert.equal(w.warnings.length, 1, "said once");
+    assert.equal(w.logs.filter((entry) => entry.kind === "legacy-waiting").length, 1);
+
+    // The old one is unloaded: this version takes over from the next event and tick on.
+    old.disposed = true;
+    w.shell("sh_2", { pid: 200 });
+    assert.deepEqual([...w.state.shells.keys()], ["sh_2"], "sh_1 was never seen");
+    assert.equal(w.logs.filter((entry) => entry.kind === "legacy-gone").length, 1);
+    await w.run(a, 5.5 * MIN);
+    assert.equal(a.sent.length, 1);
+    assert.match(a.sent[0].text, /^\[watchdog\] sh_2: no output for 5m \(running 5m, pid 200\)/, "the time spent waiting did not count");
+    assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^sh_2: /);
+  } finally {
+    delete globalThis[LEGACY_KEY];
+  }
+});
+
+test("what 0.1.x put into a launch is taken out, in the text and in the environment", async () => {
+  const { w, a } = await started();
+  const oldTag = "ffffffff-1111-2222-3333-444444444444";
+  const event = { command: legacyTagged(KILL_COMMAND, oldTag), shell: "/bin/zsh", env: { PATH: "/bin", [LEGACY_CLAIM_ENV]: "/old/claims/x" } };
+  assert.match(event.command, /# shell-watchdog:ffffffff[^\n]*\n[^\n]*'unset' 'SHELL_WATCHDOG_CLAIM' # shell-watchdog guard\n/);
+  beforeCreate(w.state, w.io, a, event, w.newTag);
+  assert.equal(event.command, addTag(KILL_COMMAND, FIRST_TAG), "the old lines are gone, the launch has a guard of its own");
+  assert.deepEqual(event.env, { PATH: "/bin", [CLAIM_ENV]: FIRST_CLAIM }, "and the old claim left the environment");
+
+  // Without a limit both simply go.
+  const unlimited = "# watchdog: report=5m silence=off\n./job.sh";
+  const plain = { command: legacyTagged(unlimited, oldTag), shell: "/bin/zsh", env: { [LEGACY_CLAIM_ENV]: "/old/claims/x" } };
+  beforeCreate(w.state, w.io, a, plain, w.newTag);
+  assert.deepEqual(plain, { command: unlimited, shell: "/bin/zsh", env: {} });
+
+  // A command that reaches the registry with the old tag and without the hook: no limit, as for any id
+  // that was not issued for the launch.
+  w.files.set("/out/sh_1", { ino: 100, data: Buffer.alloc(0) });
+  w.alive.add(100);
+  w.created("sh_1", { pid: 100, command: legacyTagged(KILL_COMMAND, oldTag) });
+  const rec = w.state.shells.get("sh_1");
+  assert.deepEqual([rec.tag, rec.command, rec.settings.killSilence], [null, KILL_COMMAND, 0]);
+  assert.deepEqual(rec.notes, ["kill limits (the id in the command was not issued for this launch)"]);
 });

@@ -13,7 +13,7 @@ import { CLAIM_ENV, guardLine, splitTag } from "../src/core.js";
 const STATE = mkdtempSync(join(tmpdir(), "watchdog-state-"));
 process.env.XDG_STATE_HOME = STATE;
 // Every server process has a part of its own in there.
-const claims = () => join(STATE, "opencode-shell-watchdog", "claims", sharedState().space);
+const claims = () => join(STATE, "opencode-watchdog", "claims", sharedState().space);
 after(() => rmSync(STATE, { recursive: true, force: true }));
 import { follow, sleep } from "../src/stream.js";
 import { sharedState } from "../src/watchdog.js";
@@ -69,7 +69,7 @@ const instancesAt = (directory) => [...sharedState().instances].filter((inst) =>
 test("setup registers the hook, the tool and one instance; cleanup takes all of it back", async () => {
   const ctx = fakeContext({ directory: "/index-1" });
   const cleanup = await plugin.setup(ctx);
-  assert.equal(plugin.id, "shell-watchdog");
+  assert.equal(plugin.id, "opencode-watchdog");
   assert.deepEqual(ctx.hooks.map((hook) => hook.name), ["create.before"]);
   assert.equal(instancesAt("/index-1").length, 1);
   assert.match(sharedState().space, /^[0-9a-f-]{36}$/);
@@ -124,13 +124,13 @@ test("the hook gives every launch of a kill-limited command a guard and a claim 
     assert.match(tags[0].tag, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.notEqual(tags[0].tag, tags[1].tag);
     assert.deepEqual(tags.map((split) => split.command), [text, text]);
-    assert.deepEqual(first.command.split("\n"), ["# watchdog: kill-runtime=2h", `# shell-watchdog:${tags[0].tag}`, guardLine(), "./job.sh"]);
+    assert.deepEqual(first.command.split("\n"), ["# watchdog: kill-runtime=2h", `# opencode-watchdog:${tags[0].tag}`, guardLine(), "./job.sh"]);
 
     // A command that opens with a name for itself keeps that name as its first line.
     const named = launch(`# nightly build\n${text}`);
     await run(named);
     const mark = splitTag(named.command);
-    assert.deepEqual(named.command.split("\n"), ["# nightly build", "# watchdog: kill-runtime=2h", `# shell-watchdog:${mark.tag}`, guardLine(), "./job.sh"]);
+    assert.deepEqual(named.command.split("\n"), ["# nightly build", "# watchdog: kill-runtime=2h", `# opencode-watchdog:${mark.tag}`, guardLine(), "./job.sh"]);
     assert.equal(mark.command, `# nightly build\n${text}`);
     assert.equal(named.env[CLAIM_ENV], join(claims(), mark.tag));
     assert.deepEqual(first.env, { PATH: "/bin", [CLAIM_ENV]: join(claims(), tags[0].tag) }, "the claim travels in the environment only");
@@ -142,7 +142,7 @@ test("the hook gives every launch of a kill-limited command a guard and a claim 
     await run(again);
     const fresh = splitTag(again.command);
     assert.notEqual(fresh.tag, tags[0].tag);
-    assert.equal(again.command.match(/# shell-watchdog:/g).length, 1);
+    assert.equal(again.command.match(/# opencode-watchdog:/g).length, 1);
     assert.equal(fresh.command, text);
     assert.equal(again.env[CLAIM_ENV], join(claims(), fresh.tag));
 

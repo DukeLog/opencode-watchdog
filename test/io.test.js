@@ -324,8 +324,8 @@ test("the guard leaves with its command, and when its claim is removed", { skip:
 });
 
 test("claims: a part of the directory for every server; read, stop, take back, drop, sweep", async () => {
-  assert.equal(defaultClaims({ XDG_STATE_HOME: "/x/state" }), join("/x/state", "opencode-shell-watchdog", "claims"));
-  assert.match(defaultClaims({}), /\.local[\\/]state[\\/]opencode-shell-watchdog[\\/]claims$/);
+  assert.equal(defaultClaims({ XDG_STATE_HOME: "/x/state" }), join("/x/state", "opencode-watchdog", "claims"));
+  assert.match(defaultClaims({}), /\.local[\\/]state[\\/]opencode-watchdog[\\/]claims$/);
   await writeFile(join(dir, "a-file"), "");
   assert.equal(await createIO({ claims: join(dir, "a-file", "below a file") }).prepareClaims("server"), null);
 
