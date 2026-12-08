@@ -27,7 +27,8 @@
     "src"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "opencode": ">=2.3.0"
   },
   "scripts": {
     "lint": "eslint . --max-warnings=0",
