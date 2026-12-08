@@ -308,7 +308,7 @@ export function olderAlive(scope = globalThis) {
  * @param {State} state
  * @param {IO} io
  */
-export function waiting(state, io) {
+function waiting(state, io) {
   const older = olderAlive();
   if (older && !state.legacy.warned) {
     state.legacy.warned = true;

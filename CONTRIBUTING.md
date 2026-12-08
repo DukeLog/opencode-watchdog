@@ -11,7 +11,8 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Setup
 
-Node 20 or newer (coverage needs Node 22.8 or newer; CI checks with Node 24).
+The plugin runs on Node 20 or newer. For development Node 24 is simplest, as in CI: the dev tools need
+Node 20.19, 22.13 or newer, and coverage needs 22.8 or newer.
 
 ```sh
 npm ci
@@ -21,10 +22,11 @@ npm ci
 
 | command | what it does |
 |---|---|
-| `npm run check` | everything CI checks besides the tests: `lint`, `format:check`, `typecheck` |
-| `npm run lint` | ESLint, correctness rules only; any warning fails |
+| `npm run check` | everything CI checks besides the tests: `lint`, `format:check`, `typecheck`, `knip` |
+| `npm run lint` | ESLint, correctness rules only, regular expressions included (`eslint-plugin-regexp`); any warning fails |
 | `npm run format` | formats the code with Prettier (`format:check` only checks) |
 | `npm run typecheck` | `tsc --noEmit` over `src/` and `test/helpers/`, see below |
+| `npm run knip` | Knip: exports, files and dependencies that nothing uses |
 | `npm test` | the whole suite, the tests with real shells included |
 | `npm run test:unit` | the tests on fakes only: a few seconds |
 | `npm run test:integration` | the tests with real files, shells and processes (`test/io.test.js`, `test/processes.test.js`) |
@@ -81,7 +83,7 @@ object whose fields are, and is checked where it is read. There is no `@ts-ignor
 
 | job | what it runs |
 |---|---|
-| `quality` | `npm ci`, lint, format check, typecheck (Node 24) |
+| `quality` | `npm ci`, lint, format check, typecheck, Knip (Node 24) |
 | `test (Node 20)`, `test (Node 22)` | `npm test` on Ubuntu |
 | `test (Node 24)` | `npm run test:coverage` on Ubuntu; the coverage table is in the job summary |
 

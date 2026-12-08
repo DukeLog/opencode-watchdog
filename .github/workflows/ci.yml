@@ -29,6 +29,7 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run typecheck
+      - run: npm run knip
 
   test:
     name: test (Node ${{ matrix.node }})
