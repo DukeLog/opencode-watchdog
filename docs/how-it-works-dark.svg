@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="984" height="268" viewBox="0 0 984 268" role="img" aria-labelledby="t d">
+<title id="t">How opencode-watchdog works</title>
+<desc id="d">The agent starts a background command or a subagent and goes idle. The work stops moving. The watchdog follows its output and the server events, notices that nothing moves, and sends the agent a report that wakes it up. The agent decides: keep waiting, ask the subagent, snooze, or stop the work.</desc>
+<style>
+.title { font: 600 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #f0f6fc; }
+.body { font: 400 14.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #9198a1; }
+.label { font: 500 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #9198a1; }
+.mono { font: 600 12.5px ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace; }
+.decide { font: 500 15px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #f0f6fc; }
+.pulse { animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+.flow { stroke-dasharray: 6 6; animation: flow 1.2s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .pulse, .flow { animation: none; } }
+</style>
+<rect x="12" y="36" width="192" height="124" rx="12" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="30" y="68" class="title">Your agent</text>
+<text x="30" y="96" class="body">starts a build, a deploy</text>
+<text x="30" y="117" class="body">or a subagent, then</text>
+<text x="30" y="138" class="body">goes idle waiting</text>
+<rect x="272" y="36" width="192" height="124" rx="12" fill="#151b23" stroke="#f85149" stroke-width="2"/>
+<text x="290" y="68" class="title">The work</text>
+<text x="290" y="96" class="body">hangs: a call with no</text>
+<text x="290" y="117" class="body">timeout, a prompt, a</text>
+<text x="290" y="138" class="body">model that went quiet</text>
+<rect x="532" y="36" width="192" height="124" rx="12" fill="#121d2f" stroke="#4493f8" stroke-width="2"/>
+<text x="550" y="68" class="title">opencode-watchdog</text>
+<text x="550" y="96" class="body">follows its output and</text>
+<text x="550" y="117" class="body">the server's events:</text>
+<text x="550" y="138" class="body">nothing moves</text>
+<rect x="780" y="36" width="192" height="124" rx="12" fill="#151b23" stroke="#4493f8" stroke-width="1.5"/>
+<text x="798" y="68" class="title">A short report</text>
+<text x="798" y="96" class="body">wakes the agent and</text>
+<text x="798" y="117" class="body">says what was seen,</text>
+<text x="798" y="138" class="body">with what it can do</text>
+<rect x="362" y="23" width="92" height="26" rx="13" fill="#25171c" stroke="#f85149" stroke-width="1.5"/>
+<circle class="pulse" cx="378" cy="36" r="5" fill="#f85149"/>
+<text x="389" y="40.5" class="mono" fill="#f85149">stalled</text>
+<rect x="844" y="23" width="118" height="26" rx="13" fill="#121d2f" stroke="#4493f8" stroke-width="1.5"/>
+<text x="856" y="40.5" class="mono" fill="#4493f8">[watchdog] …</text>
+<line x1="204" y1="98.0" x2="264" y2="98.0" stroke="#6e7681" stroke-width="2" /><path d="M263,92.0 L272,98.0 L263,104.0" fill="none" stroke="#6e7681" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="464" y1="98.0" x2="524" y2="98.0" stroke="#6e7681" stroke-width="2" /><path d="M523,92.0 L532,98.0 L523,104.0" fill="none" stroke="#6e7681" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="724" y1="98.0" x2="772" y2="98.0" stroke="#4493f8" stroke-width="2.5" class="flow"/>
+<path d="M771,92.0 L780,98.0 L771,104.0" fill="none" stroke="#4493f8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="238" y="86.0" class="label" text-anchor="middle">starts</text>
+<text x="498" y="86.0" class="label" text-anchor="middle">watched</text>
+<text x="746" y="86.0" class="label" text-anchor="middle">wakes</text>
+<path d="M876.0,160 L876.0,204 Q876.0,218 862.0,218 L122.0,218 Q108.0,218 108.0,204 L108.0,169" fill="none" stroke="#6e7681" stroke-width="2"/>
+<path d="M102.0,170 L108.0,161 L114.0,170" fill="none" stroke="#6e7681" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="192.0" y="203" width="600" height="30" rx="15" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="492.0" y="223" class="decide" text-anchor="middle">The agent decides: keep waiting · ask the subagent · snooze · stop</text>
+<text x="492.0" y="254" class="label" text-anchor="middle">Nothing is killed or interrupted unless you asked for it.</text>
+</svg>
