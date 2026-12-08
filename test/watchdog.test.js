@@ -61,6 +61,7 @@ function world() {
     tags: 0,
     gets: [],
     getFails: false,
+    getFailsFor: new Set(),
     active: null,
     events: 0,
   };
@@ -125,7 +126,7 @@ function world() {
     log: (entry) => void w.logs.push(entry),
   };
 
-  w.instance = (dir, rawOptions = {}) => {
+  w.instance = (dir, rawOptions = {}, workspace = null) => {
     const { options, settings } = parseOptions({ tick: "30s", ...rawOptions });
     const sent = [];
     const ctx = {
@@ -133,7 +134,7 @@ function world() {
         async get({ sessionID }) {
           w.gets.push(sessionID);
           if (w.getGate) await w.getGate.promise;
-          if (w.getFails) throw new Error("server unavailable");
+          if (w.getFails || w.getFailsFor.has(sessionID)) throw new Error("server unavailable");
           const session = w.sessions.get(sessionID);
           if (!session) throw Object.assign(new Error("Session not found"), { status: 404 });
           return session;
@@ -147,7 +148,7 @@ function world() {
         },
       },
     };
-    const inst = { ctx, options, settings, dir, workspace: null, claims: CLAIMS, disposed: false, sent };
+    const inst = { ctx, options, settings, dir, workspace, claims: CLAIMS, disposed: false, sent };
     addInstance(w.state, w.io, inst);
     return inst;
   };
@@ -166,9 +167,11 @@ function world() {
   };
 
   /** A subagent: its session exists (busy), and unless announce is false, its creation is an event. */
-  w.subagent = (id, { parentID = "ses_1", dir = "/a", agent = "general", title = "probe", announce = true } = {}) => {
+  w.subagent = (id, { parentID = "ses_1", dir = "/a", workspace, agent = "general", title = "probe", announce = true } = {}) => {
+    // The session as the API shows it has a directory only; events carry the whole location.
     w.sessions.set(id, { id, parentID, agent, title, location: { directory: dir }, time: { created: 1, busy: 2, idle: 1 } });
-    if (announce) w.event("session.created", { sessionID: id, parentID, agent, title, location: { directory: dir } }, { location: { directory: dir } });
+    const location = { directory: dir, ...(workspace ? { workspaceID: workspace } : {}) };
+    if (announce) w.event("session.created", { sessionID: id, parentID, agent, title, location }, { location });
   };
   w.turn = (sid) => w.event("session.execution.started", { sessionID: sid });
   w.done = (sid) => w.event("session.execution.succeeded", { sessionID: sid });
@@ -2075,4 +2078,214 @@ test("subagent: subagents: false leaves them alone, and nothing is asked about t
   assert.deepEqual([w.state.children.size, w.state.lookups.size, w.gets.length], [0, 0, 0]);
   await w.run(a, 60 * MIN);
   assert.equal(a.sent.length, 0);
+});
+
+// --- After review 1 ----------------------------------------------------------------------------------
+
+test("after review 1: a report counts only when it went out; what did not fit comes next, first", async () => {
+  const { w, a } = await started({ maxWakes: 0, maxReports: 1 });
+  for (let i = 0; i < 30; i++) w.subagent(`ses_c${i}`, { agent: "a".repeat(60), title: "я".repeat(300) });
+  await settle();
+  for (let i = 0; i < 30; i++) {
+    w.turn(`ses_c${i}`);
+    w.call(`ses_c${i}`, "msg_1", "call_1", "shell", { command: "ж".repeat(500) });
+  }
+  for (let i = 0; i < 10; i++) {
+    w.shell(`sh_${i}`, { pid: 1000 + i, command: `# watchdog: silence=15m\n./job-${"я".repeat(300)}.sh` });
+    w.print(`sh_${i}`, Array.from({ length: 40 }, (_, n) => `${n} ${"ж".repeat(180)}\n`).join(""));
+  }
+  await w.run(a, 15 * MIN);
+  await w.run(a, 20 * TICK);
+  const told = new Map();
+  for (const message of a.sent) {
+    assert.ok(Buffer.byteLength(message.text) <= 6000);
+    for (const [, id] of message.text.matchAll(/^\[watchdog\] (?:subagent )?((?:ses_c|sh_)\d+)[ :]/gm)) told.set(id, (told.get(id) ?? 0) + 1);
+  }
+  assert.equal(told.size, 40, `every one was reported in full: ${[...told.keys()].join(" ")}`);
+  assert.ok([...told.values()].every((count) => count === 1), "and once: maxReports is 1");
+  assert.ok(a.sent.length > 2, "in several messages");
+});
+
+test("after review 1: a late answer that a subagent is idle does not end a turn that started meanwhile", async () => {
+  const { w, a } = await withChild();
+  w.step("ses_c", "msg_1");
+  await w.run(a, 14.5 * MIN);
+  w.getGate = deferred();
+  w.advance(TICK);
+  const running = tick(w.state, w.io, a);
+  await settle();
+  // While the server is being asked: the turn ends (that is what the answer will say), a new one starts.
+  w.done("ses_c");
+  w.sessions.get("ses_c").time = { busy: 2, idle: 3 };
+  w.turn("ses_c");
+  w.call("ses_c", "msg_2", "call_1", "shell", { command: "make build" });
+  w.getGate.resolve();
+  w.getGate = null;
+  await running;
+  const child = w.state.children.get("ses_c");
+  assert.deepEqual([child.phase, child.calls.size, a.sent.length], ["running", 1, 0]);
+  w.sessions.get("ses_c").time = { busy: 4, idle: 3 };
+  await w.run(a, 15 * MIN);
+  assert.equal(a.sent.length, 1, "the new turn is watched");
+  assert.match(a.sent[0].text, /Last activity: shell "make build" started 15m ago/);
+});
+
+test("after review 1: among instances of one directory, the one of the parent's workspace owns the subagent", async () => {
+  const w = world();
+  const wsA = w.instance("/a", {}, "ws_A");
+  const wsB = w.instance("/a", { subagents: false }, "ws_B");
+  w.session("ses_1");
+  await tick(w.state, w.io, wsA);
+  w.subagent("ses_c", { workspace: "ws_A" });
+  await settle();
+  w.turn("ses_c");
+  await w.run(wsA, 15 * MIN);
+  assert.deepEqual([wsA.sent.length, wsB.sent.length], [1, 0]);
+
+  // Found by its events: their location tells the workspace.
+  w.subagent("ses_d", { workspace: "ws_A", announce: false });
+  w.event("session.execution.started", { sessionID: "ses_d" }, { location: { directory: "/a", workspaceID: "ws_A" } });
+  await settle();
+  assert.equal(ownerOfChild(w.state, w.state.children.get("ses_d")), wsA);
+
+  // Nothing tells the workspace: an instance there that watches subagents.
+  const v = world();
+  const first = v.instance("/a", {}, "ws_A");
+  v.instance("/a", { subagents: false }, "ws_B");
+  v.session("ses_1");
+  v.subagent("ses_c", { announce: false });
+  v.turn("ses_c");
+  await settle();
+  assert.equal(ownerOfChild(v.state, v.state.children.get("ses_c")), first);
+});
+
+test("after review 1: a parent that could not be asked is asked again; until then nobody owns the subagent", async () => {
+  const w = world();
+  const p = w.instance("/p");
+  const c = w.instance("/c");
+  w.session("ses_1", undefined, "/p");
+  await tick(w.state, w.io, p);
+  w.getFailsFor.add("ses_1");
+  w.subagent("ses_c", { dir: "/c" });
+  await settle();
+  w.turn("ses_c");
+  const child = w.state.children.get("ses_c");
+  assert.equal(child.parentDir, null, "not taken to be where the subagent is");
+  await w.run(p, 20 * MIN);
+  assert.equal(p.sent.length + c.sent.length, 0);
+  const asked = w.gets.filter((id) => id === "ses_1").length;
+  assert.ok(asked >= 3 && asked <= 8, `asked again, less and less often: ${asked}`);
+  w.getFailsFor.delete("ses_1");
+  await w.run(p, 5 * MIN);
+  assert.equal(child.parentDir, "/p");
+  await w.run(p, 15 * MIN);
+  assert.deepEqual([p.sent.length, c.sent.length], [1, 0]);
+
+  // The same for one found by its events.
+  const v = world();
+  const vp = v.instance("/p");
+  v.instance("/c");
+  v.session("ses_1", undefined, "/p");
+  v.getFailsFor.add("ses_1");
+  v.subagent("ses_c", { dir: "/c", announce: false });
+  v.turn("ses_c");
+  await settle();
+  const found = v.state.children.get("ses_c");
+  assert.deepEqual([found?.parentDir, found?.phase], [null, "running"]);
+  v.getFailsFor.delete("ses_1");
+  await v.run(vp, MIN);
+  assert.equal(found.parentDir, "/p");
+});
+
+test("after review 1: a parent that moves while its report is prepared is reported by its new owner only", async () => {
+  const w = world();
+  const a = w.instance("/a");
+  const b = w.instance("/b", { subagentSilence: "1h" });
+  w.session("ses_1");
+  await tick(w.state, w.io, a);
+  w.subagent("ses_c");
+  await settle();
+  w.turn("ses_c");
+  await w.run(a, 14.5 * MIN);
+  w.getGate = deferred();
+  w.advance(TICK);
+  const running = tick(w.state, w.io, a);
+  await settle();
+  w.event("session.moved", { sessionID: "ses_1", location: { directory: "/b" }, projectID: "p" });
+  w.getGate.resolve();
+  w.getGate = null;
+  await running;
+  assert.deepEqual([a.sent.length, b.sent.length], [0, 0]);
+  await w.run(a, 30 * MIN);
+  assert.deepEqual([a.sent.length, b.sent.length], [0, 0], "the new owner's silence is an hour");
+});
+
+test("after review 1: a pass that is running when 0.1.x appears sends and stops nothing more", async () => {
+  const { w, a } = await started();
+  w.shell("sh_1", { pid: 100 });
+  await w.run(a, 4.5 * MIN);
+  w.getGate = deferred();
+  w.advance(TICK);
+  const running = tick(w.state, w.io, a);
+  await settle();
+  globalThis[LEGACY_KEY] = { instances: new Set([{ disposed: false }]) };
+  try {
+    w.getGate.resolve();
+    w.getGate = null;
+    await running;
+    assert.equal(a.sent.length, 0);
+    assert.equal(w.warnings.length, 1);
+  } finally {
+    delete globalThis[LEGACY_KEY];
+  }
+
+  // A kill decided in a pass that finds 0.1.x back when its reading of the output is done.
+  const k = await started();
+  k.w.shell("sh_1", { pid: 100, command: KILL_COMMAND });
+  await k.w.run(k.a, 1.5 * MIN);
+  k.w.statGate = deferred();
+  const gate = k.w.statGate;
+  k.w.advance(TICK);
+  const pass = tick(k.w.state, k.w.io, k.a);
+  await settle();
+  globalThis[LEGACY_KEY] = { instances: new Set([{ disposed: false }]) };
+  try {
+    gate.resolve();
+    await pass;
+    await settle();
+    assert.deepEqual(k.w.stops, []);
+  } finally {
+    delete globalThis[LEGACY_KEY];
+  }
+});
+
+test("after review 1: discovery is bounded: a few lookups at a time, a bounded number waiting", async () => {
+  const { w, a } = await started();
+  let inFlight = 0;
+  let most = 0;
+  const gate = deferred();
+  const get = a.ctx.session.get;
+  a.ctx.session.get = async (input) => {
+    inFlight += 1;
+    most = Math.max(most, inFlight);
+    try {
+      await gate.promise;
+      return await get(input);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+  for (let i = 0; i < 3000; i++) w.step(`ses_top${i}`, "msg_1");
+  await settle();
+  assert.ok(most <= 4, `${most} at a time`);
+  assert.ok(w.state.lookups.size <= 200, `${w.state.lookups.size} waiting`);
+  gate.resolve();
+  for (let i = 0; i < 20; i++) await settle();
+  assert.equal(w.state.lookups.size, 0);
+  assert.ok(most <= 4);
+  // A subagent among the crowd is found by its next event.
+  w.subagent("ses_c", { announce: false });
+  w.turn("ses_c");
+  for (let i = 0; i < 5; i++) await settle();
+  assert.equal(w.state.children.get("ses_c")?.phase, "running");
 });

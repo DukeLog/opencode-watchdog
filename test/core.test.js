@@ -1182,3 +1182,133 @@ test("subagent: what is said about it is cleaned and bounded", () => {
   assert.equal(canonicalJSON({ b: [2, { d: 1, c: null }], a: "x" }), '{"a":"x","b":[2,{"c":null,"d":1}]}');
   assert.equal(cleanText("a\r\nb\tc  d", 100), "a b c d");
 });
+
+// --- After review 1 ----------------------------------------------------------------------------------
+
+test("subagent found while it waits for a permission or compacts: that is a turn going on", () => {
+  for (const first of [event("permission.asked", { id: "per_1", action: "edit", resources: ["/x"] }), event("session.compaction.started", { reason: "auto" })]) {
+    const c = child({}, { phase: "unknown" });
+    feedChild(c, first);
+    assert.equal(c.phase, "running", first.type);
+    later(c, 15 * MIN);
+    assert.equal(assessChild(c).reason, "silence", first.type);
+  }
+  // A child whose turn was seen to end is not taken for running by them.
+  const over = child();
+  turn(over);
+  feedChild(over, event("session.execution.succeeded"), event("session.compaction.started", { reason: "manual" }));
+  assert.equal(over.phase, "idle");
+});
+
+test("subagent: progress ends a reported silence at once, a loop or retries only when they are over", () => {
+  const options = { ...OPTION_DEFAULTS, subagentSilence: 1000, maxReports: 1 };
+  const c = child({ subagentSilence: 1000 });
+  turn(c);
+  stepOf(c, "msg_1");
+  later(c, 30_000);
+  let decision = decideChild(c, options);
+  assert.equal(decision.stall, true);
+  commitChild(c, decision, options);
+  assert.equal(c.episode.muted, true);
+  // A new step, then quiet again before any pass could see the recovery: a new stall, a new report.
+  stepOf(c, "msg_2");
+  later(c, 30_000);
+  decision = decideChild(c, options);
+  assert.deepEqual([decision.view.reason, decision.stall], ["silence", true]);
+
+  // A loop that goes on is the same episode, whatever progress its calls are.
+  const loopOptions = { ...OPTION_DEFAULTS, maxReports: 3 };
+  const l = child();
+  turn(l);
+  let n = 0;
+  const poll = (input = { command: "gh run view 42" }) => {
+    const m = `msg_${++n}`;
+    stepOf(l, m);
+    callOf(l, m, `call_${n}`, "shell", input);
+    later(l, 70_000);
+    resultOf(l, m, `call_${n}`, "in_progress");
+  };
+  for (let i = 0; i < 5; i++) poll();
+  decision = decideChild(l, loopOptions);
+  assert.equal(decision.view.reason, "loop");
+  commitChild(l, decision, loopOptions);
+  poll();
+  assert.equal(l.episode.reports, 1, "the same loop");
+  poll({ command: "make" });
+  assert.equal(l.episode.reports, 0, "another call ended it");
+
+  // Retries: progress of another kind does not end them, a token does.
+  const r = child();
+  turn(r);
+  feedChild(r, event("session.step.started", { assistantMessageID: "msg_1" }));
+  for (let i = 1; i <= 3; i++) feedChild(r, event("session.retry.scheduled", { assistantMessageID: "msg_1", attempt: i, at: 0, error: { type: "x", message: "y" } }));
+  later(r, 2 * MIN);
+  decision = decideChild(r, loopOptions);
+  assert.equal(decision.view.reason, "retry");
+  commitChild(r, decision, loopOptions);
+  feedChild(r, event("permission.asked", { id: "per_1", action: "edit", resources: [] }));
+  assert.equal(r.episode.reports, 1);
+  feedChild(r, event("session.step.first-token", { assistantMessageID: "msg_1" }));
+  assert.equal(r.episode.reports, 0);
+});
+
+test("subagent: a call of something else ends a run of identical calls at once, before its result", () => {
+  const c = child();
+  turn(c);
+  let n = 0;
+  const poll = () => {
+    const m = `msg_${++n}`;
+    stepOf(c, m);
+    callOf(c, m, `call_${n}`, "shell", { command: "gh run view 42" });
+    later(c, 70_000);
+    resultOf(c, m, `call_${n}`, "in_progress");
+  };
+  for (let i = 0; i < 5; i++) poll();
+  assert.equal(assessChild(c).reason, "loop");
+  // The same call once more, still open: the run goes on.
+  stepOf(c, "msg_same");
+  callOf(c, "msg_same", "call_same", "shell", { command: "gh run view 42" });
+  assert.equal(assessChild(c).reason, "loop");
+  resultOf(c, "msg_same", "call_same", "in_progress");
+  // A long build starts: no loop any more, and its timeout counts for the silence.
+  stepOf(c, "msg_build");
+  callOf(c, "msg_build", "call_build", "shell", { command: "make build", timeout: 40 * MIN });
+  assert.deepEqual([c.series, assessChild(c).reasons], [null, []]);
+  later(c, 40 * MIN);
+  assert.equal(assessChild(c).reason, null);
+  later(c, MIN);
+  assert.equal(assessChild(c).reason, "silence");
+  // Another tool by name alone is enough.
+  const d = child();
+  turn(d);
+  for (let i = 0; i < 6; i++) {
+    stepOf(d, `m${i}`);
+    callOf(d, `m${i}`, `c${i}`, "read", { path: "/status" });
+    later(d, 70_000);
+    resultOf(d, `m${i}`, `c${i}`, "pending");
+  }
+  assert.equal(assessChild(d).reason, "loop");
+  feedChild(d, event("session.tool.input.started", { assistantMessageID: "m9", id: "c9", name: "edit" }));
+  assert.equal(d.series, null);
+});
+
+test("subagent: what a record keeps is bounded: messages of a long turn, inputs of calls", () => {
+  const c = child();
+  turn(c);
+  for (let i = 0; i < 1000; i++) stepOf(c, `msg_${i}`);
+  assert.ok(c.messages.size <= 64, `${c.messages.size} messages`);
+  const huge = { path: "/big", content: "x".repeat(1_000_000) };
+  callOf(c, "msg_999", "call_1", "write", huge);
+  callOf(c, "msg_999", "call_2", "shell", { command: `echo ${"y".repeat(1_000_000)}`, timeout: 60_000 });
+  const kept = Buffer.byteLength(JSON.stringify([...c.calls.values()]));
+  assert.ok(kept < 2000, `${kept} bytes kept of two inputs of a megabyte`);
+  const [write, shell] = c.calls.values();
+  assert.deepEqual([write.print, shell.print, shell.timeout], [null, null, 60_000], "too large to fingerprint; the timeout is kept");
+  later(c, 15 * MIN);
+  const decision = decideChild(c);
+  assert.match(childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 0 }), /Last activity: shell "echo y+…" started 15m ago \(timeout 1m\)\./);
+  // An input that came before the name of its call is still fingerprinted when the name comes.
+  feedChild(c, event("session.tool.called", { assistantMessageID: "msg_999", id: "call_3", input: { path: "/x" } }));
+  feedChild(c, event("session.tool.input.started", { assistantMessageID: "msg_999", id: "call_3", name: "read" }));
+  assert.equal(c.calls.get("msg_999/call_3").print, 'read {"path":"/x"}');
+});

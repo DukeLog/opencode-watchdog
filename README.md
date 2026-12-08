@@ -183,7 +183,9 @@ A call is applied as a whole or not at all: one bad value and nothing changes. A
   *waiting for a permission answer*, *compacting its conversation*, *possible loop*, *the model request
   keeps failing*.
 
-All due commands of a session, and all due subagents it started, travel in one message of at most 6 KB. The watchdog asks whether the
+All due commands of a session, and all due subagents it started, travel in one message of at most 6 KB.
+What does not fit is named in a short line and comes first in the next message: a report counts, for
+the backoff and the caps, only when it went out. The watchdog asks whether the
 session is busy right before it sends, and holds the report back while it is: nothing piles up behind a
 long turn, and the report arrives when the turn is over and the command is still stalled. The check and
 the send are two steps, so a turn that starts exactly in between gets the report queued behind it.
@@ -246,8 +248,13 @@ commands of the parent.
 
 **Who reports.** OpenCode loads one instance of the plugin per location. A subagent is watched by the
 instance of its parent's location, with its options, and reported through it; if the subagent is moved
-elsewhere, that stays so; if the parent is moved, the instance of its new location takes over. Without
-an instance there, the subagent is not watched until one appears, and its silence is counted from then.
+elsewhere, that stays so; if the parent is moved, the instance of its new location takes over (a report
+that was being prepared by the old one is dropped). Without an instance there, or while the parent's
+location is not known because the server could not be asked (it is asked again, at most every five
+minutes), the subagent is not watched, and its silence is counted from when it is. The API shows the
+location of a session without its workspace: the workspace is taken from the subagent's own location
+when that is in the parent's directory, and otherwise any instance of that directory that watches
+subagents will do.
 
 **Before a report goes out** the parent is asked whether it is busy (then the report waits for the end
 of its turn, and is decided again then), archived or gone, and the subagent whether it is still there
@@ -256,8 +263,10 @@ is not reported. Progress that arrives while a report is being prepared takes it
 
 **How it is found.** A subagent is known from the moment it is created. One that was created before
 the plugin was loaded, or while the event stream was down, is found by the first event of its work: its
-session is looked up once, and its events wait in order until the answer is in. A session without a
-parent is remembered as such and not asked about again. At startup the plugin also asks the server for
+session is looked up once, and its events wait in order until the answer is in (the first hundred of
+them). A few sessions are looked up at a time and a couple of hundred may wait; beyond that a session
+is looked up at a later event of its own. A session without a parent is remembered as such and not
+asked about again. At startup the plugin also asks the server for
 the sessions at work, where the plugin client offers that.
 
 ## Kill

@@ -425,10 +425,11 @@ export function createRecord(raw, settings, notes = []) {
     gaps: [],
     missing: 0,
 
-    // Reporting.
+    // Reporting. deferred: times its report was due but did not fit into the message.
     episode: newEpisode(0),
     lastReport: 0,
     checkAt: 0,
+    deferred: 0,
 
     // Automatic kill. tag: the id of the guard that was started with the command (null: no kill
     // limit possible); claim: the path that guard was told to make its claim at. bound: the guard
@@ -879,16 +880,27 @@ export function reportBlock(item) {
  * in one short line: commands by id, notices by count.
  */
 export function composeMessage(blocks, notices = [], footer = "") {
+  return layoutMessage(blocks, notices, footer).text;
+}
+
+/**
+ * The same, and what made it into the message: shown, the ids of blocks that are in it (the first one
+ * cut, if nothing else would fit); shownNotices, the indexes of the notices that are.
+ */
+export function layoutMessage(blocks, notices = [], footer = "") {
   const SEP = 2; // parts are joined by an empty line
   const end = footer ? cutBytes(footer, 500) : "";
   let room = MESSAGE_CAP - OMITTED_CAP - SEP - (end ? bytes(end) + SEP : 0);
   const parts = [];
+  const shown = new Set();
+  const shownNotices = new Set();
   let lostNotices = 0;
-  for (const notice of notices) {
+  for (const [index, notice] of notices.entries()) {
     const size = bytes(notice) + SEP;
     if (size > room) lostNotices += 1;
     else {
       parts.push(notice);
+      shownNotices.add(index);
       room -= size;
     }
   }
@@ -897,9 +909,11 @@ export function composeMessage(blocks, notices = [], footer = "") {
     const size = bytes(block.text) + SEP;
     if (size <= room) {
       parts.push(block.text);
+      shown.add(block.id);
       room -= size;
     } else if (!parts.length) {
       parts.push(cutBytes(block.text, room - SEP));
+      shown.add(block.id);
       room = 0;
     } else skipped.push(block.id);
   }
@@ -910,7 +924,21 @@ export function composeMessage(blocks, notices = [], footer = "") {
     parts.push(cutBytes(`${TAG} Not shown, see the watchdog tool: ${what.join("; ")}`, OMITTED_CAP));
   }
   if (end) parts.push(end);
-  return cutBytes(parts.join("\n\n"), MESSAGE_CAP);
+  return { text: cutBytes(parts.join("\n\n"), MESSAGE_CAP), shown, shownNotices };
+}
+
+/**
+ * What commit() or commitChild() changes in a record, to be put back when the report does not make it
+ * into the message after all: a report counts only when it went out.
+ */
+export function reportMark(rec) {
+  return { lastReport: rec.lastReport, checkAt: rec.checkAt, episode: { ...rec.episode } };
+}
+
+export function takeBack(rec, mark) {
+  rec.lastReport = mark.lastReport;
+  rec.checkAt = mark.checkAt;
+  Object.assign(rec.episode, mark.episode);
 }
 
 export function budgetFooter(maxWakes, freeIn) {
@@ -972,6 +1000,7 @@ const HOUR = 60 * 60_000;
 const PRINT_CAP = 4096;
 const CLOSED_CAP = 256;
 const ENDED_CAP = 64;
+const MESSAGES_CAP = 64;
 const NAME_CAP = 60;
 const TITLE_CAP = 120;
 const ERROR_CAP = 300;
@@ -1015,7 +1044,7 @@ export function createChild(raw, settings = CHILD_SETTING_DEFAULTS) {
     // Where the child is now, and where its parent is: the instance of the parent's location owns
     // the record. parentWorkspace undefined: not known, any workspace of that directory will do.
     childDir: raw.childDir ?? null,
-    childWorkspace: raw.childWorkspace ?? null,
+    childWorkspace: raw.childWorkspace, // undefined: not known
     parentDir: raw.parentDir ?? null,
     parentWorkspace: raw.parentWorkspace,
     settings: { ...settings },
@@ -1038,10 +1067,28 @@ export function createChild(raw, settings = CHILD_SETTING_DEFAULTS) {
     series: null, // run of identical calls with identical results, see feedSeries
     retry: null, // { count, since, attempt, at, error }: retries of the model request in this episode
 
-    episode: newEpisode(0),
+    episode: newChildEpisode(),
     lastReport: 0,
     checkAt: 0,
+    deferred: 0,
   };
+}
+
+// What the reports of an episode were about: the progress mark of a silence, the run of a loop, the
+// run of retries. The episode is over when every one of them is.
+const newChildEpisode = () => ({ ...newEpisode(0), silenceAt: null, series: null, retry: null });
+
+/**
+ * Ends a reported episode as soon as what was reported is over, without waiting for the next pass:
+ * with a threshold shorter than a tick, a new stall could follow before a pass sees the recovery.
+ */
+function endEpisodeIfOver(child) {
+  const { episode } = child;
+  if (!episode.reports) return;
+  const silent = episode.silenceAt !== null && child.progressAt === episode.silenceAt;
+  const looping = episode.series !== null && child.series === episode.series;
+  const retrying = episode.retry !== null && child.retry === episode.retry;
+  if (!silent && !looping && !retrying) child.episode = newChildEpisode();
 }
 
 function progress(child, text) {
@@ -1075,18 +1122,44 @@ export function canonicalJSON(value) {
   return JSON.stringify(value) ?? "null";
 }
 
-/** Fingerprint of a call: name and input. null when the name is not known or the input is large. */
-function callPrint(name, input) {
-  if (!name) return null;
+/**
+ * What a call keeps of its input: the canonical JSON when it is small enough to be fingerprinted, a
+ * short text to show, and a shell timeout. Never the input itself: it may be large, and it is not ours.
+ */
+function takeInput(call, input) {
   let plain;
   try {
     plain = JSON.stringify(input) ?? "null";
   } catch {
-    return null;
+    plain = null;
   }
-  if (bytes(plain) + bytes(name) > PRINT_CAP) return null;
-  return `${name} ${canonicalJSON(input)}`;
+  const small = plain !== null && bytes(plain) <= PRINT_CAP;
+  call.json = small ? canonicalJSON(input) : null;
+  call.shown = typeof input?.command === "string" ? `"${cleanText(input.command, CALL_TEXT_CAP)}"` : cleanText(call.json ?? plain ?? "", CALL_TEXT_CAP);
+  const timeout = input?.timeout;
+  call.inputTimeout = typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? timeout : 0;
+  named(call);
 }
+
+/** Fingerprint and timeout of a call, once both its name and its input are known. */
+function named(call) {
+  call.print = call.name && call.json !== null && bytes(call.json) + bytes(call.name) <= PRINT_CAP ? `${call.name} ${call.json}` : null;
+  // A shell call with a timeout of its own may legitimately be quiet for that long. Other tools are not trusted.
+  call.timeout = call.name === "shell" ? call.inputTimeout : 0;
+}
+
+const newCall = (data, message, name, at) => ({
+  id: data.id,
+  message,
+  name,
+  json: null,
+  shown: null,
+  inputTimeout: 0,
+  print: null,
+  at,
+  timeout: 0,
+  meta: null,
+});
 
 /** Fingerprint of a result: a hash of its first 4 KB. */
 function resultPrint(value) {
@@ -1097,12 +1170,6 @@ function resultPrint(value) {
     text = String(value);
   }
   return hash(text.slice(0, PRINT_CAP));
-}
-
-/** A shell call with a timeout of its own may legitimately be quiet for that long. Other tools are not trusted. */
-function shellTimeout(name, input) {
-  const timeout = input?.timeout;
-  return name === "shell" && typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? timeout : 0;
 }
 
 /**
@@ -1140,17 +1207,7 @@ export function cleanText(value, max) {
 function callText(call) {
   if (!call?.name) return "a tool call";
   const name = cleanText(call.name, NAME_CAP);
-  if (call.name === "shell" && typeof call.input?.command === "string") {
-    return `shell "${cleanText(call.input.command, CALL_TEXT_CAP)}"`;
-  }
-  if (call.input === undefined) return name;
-  let input;
-  try {
-    input = canonicalJSON(call.input);
-  } catch {
-    return name;
-  }
-  return `${name} ${cleanText(input, CALL_TEXT_CAP)}`;
+  return call.shown ? `${name} ${call.shown}` : name;
 }
 
 const callKey = (data) =>
@@ -1185,6 +1242,12 @@ export const CHILD_EVENTS = Object.freeze([
  * The caller makes sure that the event is new (by its id) and belongs to this child.
  */
 export function applyChildEvent(child, event) {
+  const changed = reduceChild(child, event);
+  if (changed) endEpisodeIfOver(child);
+  return changed;
+}
+
+function reduceChild(child, event) {
   const data = event?.data ?? {};
   const message = typeof data.assistantMessageID === "string" ? data.assistantMessageID : null;
   // A late event of a turn that is over: nothing in it is about now.
@@ -1208,7 +1271,7 @@ export function applyChildEvent(child, event) {
       for (const [key, call] of child.calls) if (call.message !== message) closeCall(child, key);
       enterRunning(child);
       child.step = { id: message, at: child.clock, token: false, ended: false };
-      child.messages.add(message);
+      touch(child.messages, message, MESSAGES_CAP);
       progress(child, "a model step started");
       return true;
     }
@@ -1218,7 +1281,7 @@ export function applyChildEvent(child, event) {
       if (child.step?.id !== message) child.step = { id: message, at: child.clock, token: true, ended: false };
       enterRunning(child);
       child.step.token = true;
-      child.messages.add(message);
+      touch(child.messages, message, MESSAGES_CAP);
       // The request went through: a run of retries is over.
       child.retry = null;
       progress(child, "the model started answering");
@@ -1229,7 +1292,7 @@ export function applyChildEvent(child, event) {
       if (!message || (child.step?.id === message && child.step.ended)) return false;
       enterRunning(child);
       child.step = { id: message, at: child.step?.id === message ? child.step.at : child.clock, token: true, ended: true };
-      child.messages.add(message);
+      touch(child.messages, message, MESSAGES_CAP);
       progress(child, event.type === "session.step.failed" ? "a model step failed" : "a model step ended");
       return true;
     }
@@ -1242,13 +1305,14 @@ export function applyChildEvent(child, event) {
         // The input came first: now the call has a name too.
         if (!known.name && name) {
           known.name = name;
-          known.print = callPrint(name, known.input);
-          known.timeout = shellTimeout(name, known.input);
+          named(known);
         }
         return false;
       }
-      child.calls.set(key, { id: data.id, message, name, input: undefined, print: null, at: child.clock, timeout: 0, meta: null });
-      child.messages.add(message);
+      // A call of another tool: a run of identical calls is over, whatever this one returns.
+      if (child.series && !(name && child.series.print.startsWith(`${name} `))) child.series = null;
+      child.calls.set(key, newCall(data, message, name, child.clock));
+      touch(child.messages, message, MESSAGES_CAP);
       enterRunning(child);
       progress(child, `${name ? cleanText(name, NAME_CAP) : "a tool"} was called`);
       return true;
@@ -1260,13 +1324,13 @@ export function applyChildEvent(child, event) {
       const fresh = !call;
       if (fresh) {
         // Its start was not seen: a call without a name, which no loop can be made of.
-        call = { id: data.id, message, name: null, input: undefined, print: null, at: child.clock, timeout: 0, meta: null };
+        call = newCall(data, message, null, child.clock);
         child.calls.set(key, call);
-        child.messages.add(message);
+        touch(child.messages, message, MESSAGES_CAP);
       }
-      call.input = data.input;
-      call.print = callPrint(call.name, call.input);
-      call.timeout = shellTimeout(call.name, call.input);
+      takeInput(call, data.input);
+      // Another call: the run is over now, not when its result comes (a long build may follow a poll).
+      if (child.series && call.print !== child.series.print) child.series = null;
       enterRunning(child);
       if (fresh) progress(child, "a tool was called");
       return true;
@@ -1287,7 +1351,7 @@ export function applyChildEvent(child, event) {
       const call = child.calls.get(key);
       const failed = event.type === "session.tool.failed";
       closeCall(child, key);
-      child.messages.add(message);
+      touch(child.messages, message, MESSAGES_CAP);
       enterRunning(child);
       feedSeries(child, call, resultPrint(failed ? [data.error ?? null, data.content ?? null] : data.content ?? null));
       progress(child, `${call?.name ? cleanText(call.name, NAME_CAP) : "a tool"} ${failed ? "failed" : "finished"}`);
@@ -1304,7 +1368,7 @@ export function applyChildEvent(child, event) {
         status: Number.isInteger(error.status) ? error.status : null,
         message: cleanText(error.message ?? "", ERROR_CAP),
       };
-      if (message) child.messages.add(message);
+      if (message) touch(child.messages, message, MESSAGES_CAP);
       // The request starts over: its first token is awaited again, and ends the episode.
       if (child.step && child.step.id === message) child.step.token = false;
       enterRunning(child);
@@ -1312,6 +1376,9 @@ export function applyChildEvent(child, event) {
       return true;
     }
     case "session.compaction.started":
+      // Of a child found in the middle of something: a turn is going on. After a turn that was seen
+      // to end, the next one announces itself.
+      if (child.phase === "unknown") enterRunning(child);
       child.compacting = child.clock;
       progress(child, "compaction of its conversation started");
       return true;
@@ -1323,6 +1390,7 @@ export function applyChildEvent(child, event) {
     case "permission.asked": {
       if (typeof data.id !== "string" || child.permissions.has(data.id)) return false;
       child.permissions.set(data.id, { at: child.clock, action: cleanText(data.action ?? "", NAME_CAP) });
+      if (child.phase === "unknown") enterRunning(child);
       progress(child, "it asked for a permission");
       return true;
     }
@@ -1364,6 +1432,7 @@ export function childShellOutput(child, callID) {
   for (const call of child.calls.values()) {
     if (call.id !== callID) continue;
     progress(child);
+    endEpisodeIfOver(child);
     return true;
   }
   return false;
@@ -1399,7 +1468,7 @@ export function assessChild(child, options = OPTION_DEFAULTS) {
 
 /** An episode lasts while something is wrong, whatever it is; it ends when nothing is. Call on every pass. */
 export function settleChild(child, options = OPTION_DEFAULTS) {
-  if (!assessChild(child, options).reason && (child.episode.reports || child.episode.muted)) child.episode = newEpisode(0);
+  if (!assessChild(child, options).reason && (child.episode.reports || child.episode.muted)) child.episode = newChildEpisode();
 }
 
 function childWait(child, options) {
@@ -1426,6 +1495,10 @@ export function decideChild(child, options = OPTION_DEFAULTS) {
 export function commitChild(child, decision, options = OPTION_DEFAULTS) {
   child.lastReport = child.clock;
   if (child.checkAt && child.clock >= child.checkAt) child.checkAt = 0;
+  const { reasons } = decision.view;
+  if (reasons.includes("silence")) child.episode.silenceAt = child.progressAt;
+  if (reasons.includes("loop")) child.episode.series = child.series;
+  if (reasons.includes("retry")) child.episode.retry = child.retry;
   child.episode.reports += 1;
   child.episode.lastAt = child.clock;
   if (child.episode.reports >= options.maxReports) child.episode.muted = true;
