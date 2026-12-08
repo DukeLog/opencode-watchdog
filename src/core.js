@@ -911,15 +911,9 @@ export function reportBlock(item) {
 
 /**
  * Joins notices and blocks into one message of at most MESSAGE_CAP bytes. What does not fit is named
- * in one short line: commands by id, notices by count.
- */
-export function composeMessage(blocks, notices = [], footer = "") {
-  return layoutMessage(blocks, notices, footer).text;
-}
-
-/**
- * The same, and what made it into the message: shown, the ids of blocks that are in it (the first one
- * cut, if nothing else would fit); shownNotices, the indexes of the notices that are.
+ * in one short line: commands by id, notices by count. Returns the text and what made it into it:
+ * shown, the ids of blocks that are in it (the first one cut, if nothing else would fit);
+ * shownNotices, the indexes of the notices that are.
  */
 export function layoutMessage(blocks, notices = [], footer = "") {
   const SEP = 2; // parts are joined by an empty line
