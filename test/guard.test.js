@@ -297,7 +297,7 @@ test("the guard line: the same for every command, immune to the user's shell, an
   // Outside the script every word is quoted, so no alias applies, and the shell is called by its path.
   const outside = line.replace(`'${script}'`, "'…'").replace(/ # opencode-watchdog guard$/, "");
   for (const word of outside.split(/\s+/)) {
-    assert.match(word, /^(\(|\)|\);|&|'[^']*'|"\$\$"|<'[^']*'|>'[^']*'|2>&1)$/, `unquoted word: ${word}`);
+    assert.match(word, /^(?:[&()]|\);|'[^']*'|"\$\$"|<'[^']*'|>'[^']*'|2>&1)$/, `unquoted word: ${word}`);
   }
 
   // Inside: the claim from the environment, taken out of it at once; the guard's own group checked;

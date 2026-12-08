@@ -1,6 +1,6 @@
 {
   "name": "@dukelog/opencode-watchdog",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "OpenCode plugin: tells the agent when a background shell command or a subagent has gone silent or keeps doing the same thing, so a hung script or a stuck subagent cannot stall a session for hours.",
   "type": "module",
   "license": "MIT",
@@ -35,17 +35,20 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "check": "npm run lint && npm run format:check && npm run typecheck",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run knip",
     "test": "node --test test/*.test.js",
     "test:unit": "node --test test/settings.test.js test/text.test.js test/guard.test.js test/core.test.js test/subagent.test.js test/watchdog.test.js test/index.test.js",
     "test:integration": "node --test test/io.test.js test/processes.test.js",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=98 --test-coverage-branches=89 --test-coverage-functions=96 test/*.test.js"
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=98 --test-coverage-branches=89 --test-coverage-functions=96 test/*.test.js",
+    "knip": "knip"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^20.19.43",
     "eslint": "^10.16.0",
+    "eslint-plugin-regexp": "^3.3.3",
     "globals": "^17.15.0",
+    "knip": "^6.54.0",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"
   },

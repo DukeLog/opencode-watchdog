@@ -37,9 +37,9 @@ test(
       },
     );
     // The first start of a new executable can be slow (macOS checks it): not part of what is tested.
-    await new Promise((resolve, reject) =>
-      execFile(join(bin, "ps"), ["warm"], (error) => (error ? reject(error) : resolve())),
-    );
+    await new Promise((resolve, reject) => {
+      execFile(join(bin, "ps"), ["warm"], (error) => (error ? reject(error) : resolve()));
+    });
     const { PATH } = process.env;
     process.env.PATH = `${bin}:${PATH}`;
     t.after(() => (process.env.PATH = PATH));

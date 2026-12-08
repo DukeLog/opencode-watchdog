@@ -136,7 +136,7 @@ const ERROR_CAP = 300;
 const CALL_TEXT_CAP = 160;
 
 /** @type {Readonly<ChildSettings>} */
-export const CHILD_SETTING_DEFAULTS = Object.freeze({ silence: OPTION_DEFAULTS.subagentSilence, loop: true });
+const CHILD_SETTING_DEFAULTS = Object.freeze({ silence: OPTION_DEFAULTS.subagentSilence, loop: true });
 
 /**
  * Settings of a new child: what the options of its parent's location say.
@@ -771,7 +771,7 @@ export function applyChildSettings(child, patch) {
 }
 
 /** @param {ChildSettings} settings */
-export function describeChildSettings(settings) {
+function describeChildSettings(settings) {
   return `silence=${formatSetting(settings.silence)} loop=${settings.loop ? "on" : "off"}`;
 }
 

@@ -123,6 +123,27 @@ test("directive: off, separators and unreadable tokens", () => {
   );
 });
 
+test("directive: a line with no value, and whitespace around the value", () => {
+  const empty = parseDirective("# watchdog:\n./x", "sh");
+  assert.deepEqual([empty.found, empty.pairs, empty.errors], [true, [], []], "found, with nothing in it");
+  assert.equal(parseDirective("# watchdog:   \t \n./x", "sh").found, true, "whitespace only is no value either");
+  assert.deepEqual(parseDirective("#  watchdog \t:\t report=5m \t\n./x", "sh").pairs, [["report", "5m"]]);
+  assert.equal(
+    parseDirective("# watchdog: report=5m\rmore\n./x", "sh").found,
+    false,
+    "a carriage return inside the value",
+  );
+  assert.equal(parseDirective("# watchdog:\r report=5m\n./x", "sh").found, true, "a carriage return before it");
+});
+
+test("directive: reading a line takes time linear in its length", () => {
+  // A long run of whitespace before a carriage return once took quadratic time (seconds at this size).
+  const line = `# watchdog:${" ".repeat(200_000)}x\ry`;
+  const started = performance.now();
+  assert.equal(parseDirective(`${line}\n./x`, "sh").found, false);
+  assert.ok(performance.now() - started < 1000, "read in well under a second");
+});
+
 test("automatic kill needs settings that were understood completely", () => {
   const defaults = { ...SETTING_DEFAULTS, killRuntime: 2 * 60 * MIN, killSilence: 30 * MIN };
   const limits = (line) => {

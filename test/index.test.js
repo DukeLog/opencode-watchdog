@@ -33,7 +33,9 @@ function fakeContext({ directory, options = {}, failHook = false, failTool = fal
         ctx.streams.push({ types, signal });
         // eslint-disable-next-line require-yield -- a stream that stays silent until it is aborted
         return (async function* () {
-          await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+          await new Promise((resolve) => {
+            signal.addEventListener("abort", resolve, { once: true });
+          });
         })();
       },
     },
@@ -147,7 +149,9 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   );
   const listed = await tool.execute({}, { sessionID: "ses_index" });
   assert.match(listed.content, /No shell command or subagent of this session is being watched/);
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
   assert.equal(ctx.active, 1, "subagents at work are asked for once, at setup");
 
   await cleanup();
@@ -298,7 +302,9 @@ test("the event stream is reopened when it ends or fails, and dropped on abort",
           if (round === 1) return; // the stream just ends
           if (round === 2) throw new Error("connection lost");
           yield { type: "shell.created", round };
-          await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+          await new Promise((resolve) => {
+            signal.addEventListener("abort", resolve, { once: true });
+          });
         })();
       },
     },
@@ -313,7 +319,11 @@ test("the event stream is reopened when it ends or fails, and dropped on abort",
   );
   await keepingAlive(async () => {
     const deadline = Date.now() + 5000;
-    while (!seen.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+    while (!seen.length && Date.now() < deadline) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5);
+      });
+    }
   });
   assert.deepEqual(seen, [{ type: "shell.created", round: 3 }]);
   assert.deepEqual(errors, ["connection lost"]);
@@ -336,7 +346,10 @@ test("cleanup can run twice, and a disposer that fails does not keep the others 
   assert.equal(instancesAt("/index-6").length, 0);
 });
 
-const settle = () => new Promise((resolve) => setImmediate(resolve));
+const settle = () =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 
 /**
  * An event source on fake timers: subscribe() is answered by the next of the given rounds, and the

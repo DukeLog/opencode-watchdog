@@ -61,11 +61,11 @@ export const CLAIM_ENV = "OPENCODE_WATCHDOG_CLAIM";
 export const LEGACY_CLAIM_ENV = "SHELL_WATCHDOG_CLAIM";
 const LEGACY_GUARD_MARK = " # shell-watchdog guard";
 const TAG_LINE = /^# (?:opencode|shell)-watchdog:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-export const GUARD_POLL = 3;
+const GUARD_POLL = 3;
 export const GUARD_GRACE = 5;
 
 /** @param {string} tag */
-export const tagLine = (tag) => `${TAG_PREFIX}${tag}`;
+const tagLine = (tag) => `${TAG_PREFIX}${tag}`;
 
 /**
  * What the guard runs, for /bin/sh; $1 is the pid of the command's shell. One line, and no single

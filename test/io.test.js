@@ -82,6 +82,7 @@ test("a command with a live guard behaves like the same command without one", PE
     'echo "$#:$0" | wc -c',
     // The guard is not a job of the command: nothing to wait for, nothing listed, no last background pid.
     "sleep 0.2 & wait; echo waited",
+    // eslint-disable-next-line no-template-curly-in-string -- a shell parameter expansion
     'wait; jobs; echo "[${!:-none}]"',
     "set -eu; echo strict; false; echo unreachable",
     "exec sh -c 'echo replaced; exit 9'",

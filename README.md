@@ -507,7 +507,7 @@ in `opencode.json` with the new one (do not add a second) and restart OpenCode.
 
 ```sh
 npm ci          # dev tools only: the plugin has no runtime dependencies
-npm run check   # lint, formatting, types
+npm run check   # lint, formatting, types, unused code
 npm test        # the whole suite, real shells included
 ```
 
