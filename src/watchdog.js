@@ -173,10 +173,8 @@ import {
 /** @typedef {{ message?: unknown, code?: unknown, name?: unknown, status?: unknown, _tag?: unknown, stack?: unknown }} ErrorLike */
 
 // Bump the number when the shape of the state changes: a reloaded plugin must not inherit a state
-// it does not understand.
-const KEY = Symbol.for("opencode-watchdog/state-1");
-// The state of 0.1.x, which was called opencode-shell-watchdog. See legacyAlive().
-const LEGACY_KEY = Symbol.for("opencode-shell-watchdog/state-8");
+// it does not understand. The key it had goes to OLDER_VERSIONS.
+const KEY = Symbol.for("opencode-watchdog/state-2");
 
 const MAX_READ = 256 * 1024;
 const MAX_LINE = 64 * 1024;
@@ -246,52 +244,80 @@ export function sharedState() {
 // ---------------------------------------------------------------------------------------------
 // An older version in the same process
 //
-// A server that takes the update without a restart may have 0.1.x (opencode-shell-watchdog) loaded
-// beside this version for a while, or for good if the old entry stays in opencode.json. Both would
-// watch the same commands and report them twice. So while an instance of 0.1.x is alive, this version
-// watches nothing: events, ticks and the launch hook are ignored. It looks again on every event and
-// tick, and takes over as soon as the old one is gone. Commands started before that are not seen,
-// as after a restart.
+// A server that takes the update without a restart may have an older version loaded beside this one
+// for a while, or for good if the old entry stays in opencode.json. An older version with a state of
+// another key does not share this one: both would watch the same commands and report them twice. So
+// while an instance of any older version is alive, this version watches nothing: events, ticks and the
+// launch hook are ignored. It looks again on every event and tick, and takes over as soon as the old
+// one is gone. Commands started before that are not seen, as after a restart.
 
 /**
- * Is an instance of 0.1.x alive in this process? Its state is not ours: anything may be found there.
- * @param {object} [scope]
+ * @typedef {object} OlderVersion
+ * @property {symbol} key where its state is
+ * @property {string} name
+ * @property {string} warning said once, in the server log, while this version waits for it
+ * @property {string} tool what the tool answers meanwhile
  */
-export function legacyAlive(scope = globalThis) {
-  try {
-    const states = /** @type {Record<symbol, { instances?: unknown } | null | undefined>} */ (scope);
-    const instances = /** @type {Iterable<{ disposed?: unknown } | null> | null | undefined} */ (
-      states[LEGACY_KEY]?.instances
-    );
-    if (!instances || typeof instances[Symbol.iterator] !== "function") return false;
-    for (const inst of instances) if (inst && !inst.disposed) return true;
-  } catch {
-    // A state this version does not understand is not taken for a live instance.
+
+/**
+ * Every older version, oldest first. A version that changes the key of the state adds its old one.
+ * @type {readonly OlderVersion[]}
+ */
+export const OLDER_VERSIONS = Object.freeze([
+  Object.freeze({
+    key: Symbol.for("opencode-shell-watchdog/state-8"),
+    name: "opencode-shell-watchdog 0.1.x",
+    warning:
+      "[watchdog] opencode-shell-watchdog 0.1.x is loaded in this server too; opencode-watchdog waits until it is gone and watches nothing meanwhile. Replace the old entry in opencode.json with the new one (do not add a second) and restart OpenCode.",
+    tool: "Nothing is watched by this version yet: an older one, opencode-shell-watchdog 0.1.x, is still loaded in this server and watches the commands itself. Ask the human to replace its entry in opencode.json with opencode-watchdog and to restart OpenCode.",
+  }),
+  Object.freeze({
+    key: Symbol.for("opencode-watchdog/state-1"),
+    name: "opencode-watchdog 0.2.x",
+    warning:
+      "[watchdog] opencode-watchdog 0.2.x is loaded in this server too; this version waits until it is gone and watches nothing meanwhile. Keep one entry of the watchdog in opencode.json and restart OpenCode.",
+    tool: "Nothing is watched by this version yet: an older one, opencode-watchdog 0.2.x, is still loaded in this server and watches the commands itself. It goes when OpenCode restarts: ask the human to restart it.",
+  }),
+]);
+
+/**
+ * The older version with an instance alive in this process, or null. Its state is not ours: anything
+ * may be found there.
+ * @param {object} [scope]
+ * @returns {OlderVersion | null}
+ */
+export function olderAlive(scope = globalThis) {
+  for (const older of OLDER_VERSIONS) {
+    try {
+      const states = /** @type {Record<symbol, { instances?: unknown } | null | undefined>} */ (scope);
+      const instances = /** @type {Iterable<{ disposed?: unknown } | null> | null | undefined} */ (
+        states[older.key]?.instances
+      );
+      if (!instances || typeof instances[Symbol.iterator] !== "function") continue;
+      for (const inst of instances) if (inst && !inst.disposed) return older;
+    } catch {
+      // A state this version does not understand is not taken for a live instance.
+    }
   }
-  return false;
+  return null;
 }
 
-const LEGACY_WARNING =
-  "[watchdog] opencode-shell-watchdog 0.1.x is loaded in this server too; opencode-watchdog waits until it is gone and watches nothing meanwhile. Replace the old entry in opencode.json with the new one (do not add a second) and restart OpenCode.";
-
-export const LEGACY_TOOL_TEXT =
-  "Nothing is watched by this version yet: an older one, opencode-shell-watchdog 0.1.x, is still loaded in this server and watches the commands itself. Ask the human to replace its entry in opencode.json with opencode-watchdog and to restart OpenCode.";
-
 /**
- * Whether this version has to stay out of the way of 0.1.x right now. Says so once, in the log too.
+ * The older version this one has to stay out of the way of right now, or null. Says so once, in the
+ * log too.
  * @param {State} state
  * @param {IO} io
  */
 export function waiting(state, io) {
-  const alive = legacyAlive();
-  if (alive && !state.legacy.warned) {
+  const older = olderAlive();
+  if (older && !state.legacy.warned) {
     state.legacy.warned = true;
-    io.warn?.(LEGACY_WARNING);
-    io.log({ kind: "legacy-waiting" });
+    io.warn?.(older.warning);
+    io.log({ kind: "legacy-waiting", version: older.name });
   }
-  if (!alive && state.legacy.waiting) io.log({ kind: "legacy-gone" });
-  state.legacy.waiting = alive;
-  return alive;
+  if (!older && state.legacy.waiting) io.log({ kind: "legacy-gone" });
+  state.legacy.waiting = older !== null;
+  return older;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -383,7 +409,7 @@ function log(state, io, target, entry) {
  * The `create.before` hook: a command launched with a kill limit gets a guard, and the guard gets the
  * path of its claim through the environment of this one launch (see core.js). Whatever came in is
  * cleared first, in the text and in the environment, in this version's form and in that of 0.1.x: an
- * id is never taken from input. While 0.1.x is alive the launch is left to it, untouched.
+ * id is never taken from input. While an older version is alive the launch is left to it, untouched.
  * @param {State} state
  * @param {IO} io
  * @param {Instance} inst
@@ -1175,7 +1201,8 @@ export async function tick(state, io, inst) {
   if (state.lastTick !== null && mono - state.lastTick < 0.8 * tickMs) return false;
 
   const lease = (state.lock = { since: mono });
-  // 0.1.x may be loaded while the pass awaits: from then on it acts no more, as if its lease were lost.
+  // An older version may be loaded while the pass awaits: from then on it acts no more, as if its lease
+  // were lost.
   const held = () => state.lock === lease && !inst.disposed && !waiting(state, io);
   try {
     // A long gap means nobody was looking (sleep, blocked loop): none of it counts.
@@ -1933,7 +1960,8 @@ function listText(state, inst, sessionID) {
  * @param {string} sessionID
  */
 export async function toolCall(state, io, inst, input, sessionID) {
-  if (waiting(state, io)) return LEGACY_TOOL_TEXT;
+  const older = waiting(state, io);
+  if (older) return older.tool;
   /** @type {Record<string, unknown>} */
   const args = input && typeof input === "object" ? /** @type {Record<string, unknown>} */ (input) : {};
   const given = Object.keys(args).filter((key) => args[key] !== undefined && args[key] !== null);

@@ -4,16 +4,17 @@ import { parseOptions } from "../src/settings.js";
 import { CLAIM_ENV, LEGACY_CLAIM_ENV, addTag, guardLine, splitTag } from "../src/guard.js";
 import { createRecord } from "../src/core.js";
 import {
-  LEGACY_TOOL_TEXT,
+  OLDER_VERSIONS,
   addInstance,
   beforeCreate,
   createState,
   discoverActive,
   handleEvent,
-  legacyAlive,
+  olderAlive,
   ownerOf,
   ownerOfChild,
   removeInstance,
+  sharedState,
   takeLines,
   tick,
   toolCall,
@@ -1666,7 +1667,8 @@ test("tool: a setting changed while a report is being prepared cancels that repo
 
 // --- An older version alongside ----------------------------------------------------------------------
 
-const LEGACY_KEY = Symbol.for("opencode-shell-watchdog/state-8");
+const [V01, V02] = OLDER_VERSIONS;
+const LEGACY_KEY = V01.key;
 
 /** A command as the hook of 0.1.x launched it: tag line and guard line under the old names. */
 function legacyTagged(command, tag) {
@@ -1678,80 +1680,107 @@ function legacyTagged(command, tag) {
     .replace(guardLine(), () => legacyLine);
 }
 
-test("what counts as a live instance of 0.1.x", () => {
-  const scope = {};
-  assert.equal(legacyAlive(scope), false);
-  scope[LEGACY_KEY] = {};
-  assert.equal(legacyAlive(scope), false);
-  scope[LEGACY_KEY] = { instances: new Set() };
-  assert.equal(legacyAlive(scope), false, "every one of them removed");
-  scope[LEGACY_KEY].instances.add({ disposed: true });
-  assert.equal(legacyAlive(scope), false, "disposed, not yet removed");
-  scope[LEGACY_KEY].instances.add({ disposed: false });
-  assert.equal(legacyAlive(scope), true);
-  for (const odd of [
-    { instances: 5 },
-    { instances: null },
-    {
-      get instances() {
-        throw new Error("odd");
-      },
-    },
-  ]) {
-    scope[LEGACY_KEY] = odd;
-    assert.equal(legacyAlive(scope), false, "a state this version does not understand");
-  }
-});
-
-test("while 0.1.x is alive in the process this version watches nothing, and takes over when it is gone", async () => {
-  const old = { disposed: false };
-  globalThis[LEGACY_KEY] = { instances: new Set([old]) };
+test("the older versions waited for: 0.1.x and 0.2.x, each under the key of its own state", () => {
+  assert.deepEqual(
+    OLDER_VERSIONS.map((older) => [older.name, older.key]),
+    [
+      ["opencode-shell-watchdog 0.1.x", Symbol.for("opencode-shell-watchdog/state-8")],
+      ["opencode-watchdog 0.2.x", Symbol.for("opencode-watchdog/state-1")],
+    ],
+  );
+  // This version keeps its state under a key of its own: it never takes over the state of 0.2.x.
+  const old = { instances: new Set() };
+  globalThis[V02.key] = old;
   try {
-    const w = world();
-    const a = w.instance("/a");
-    w.session("ses_1");
-    assert.equal(w.warnings.length, 1, "said at once, when the instance is added");
-    assert.match(w.warnings[0], /^\[watchdog\] opencode-shell-watchdog 0\.1\.x is loaded in this server too/);
-
-    // A launch is left to the old version, exactly as it comes.
-    const launch = () => ({
-      command: legacyTagged(KILL_COMMAND, FIRST_TAG),
-      shell: "/bin/zsh",
-      env: { [LEGACY_CLAIM_ENV]: "/old/claim" },
-    });
-    const event = launch();
-    beforeCreate(w.state, w.io, a, event, w.newTag);
-    assert.deepEqual(event, launch());
-    assert.equal(w.state.issued.size, 0);
-
-    // Events are ignored, ticks do nothing, the tool says why.
-    w.shell("sh_1", { pid: 100 });
-    assert.equal(w.state.shells.size + w.state.pending.size + w.state.done.size, 0);
-    w.advance(TICK);
-    assert.equal(await tick(w.state, w.io, a), false);
-    await w.run(a, 10 * MIN);
-    assert.equal(a.sent.length, 0);
-    assert.equal(await toolCall(w.state, w.io, a, {}, "ses_1"), LEGACY_TOOL_TEXT);
-    assert.equal(w.warnings.length, 1, "said once");
-    assert.equal(w.logs.filter((entry) => entry.kind === "legacy-waiting").length, 1);
-
-    // The old one is unloaded: this version takes over from the next event and tick on.
-    old.disposed = true;
-    w.shell("sh_2", { pid: 200 });
-    assert.deepEqual([...w.state.shells.keys()], ["sh_2"], "sh_1 was never seen");
-    assert.equal(w.logs.filter((entry) => entry.kind === "legacy-gone").length, 1);
-    await w.run(a, 5.5 * MIN);
-    assert.equal(a.sent.length, 1);
-    assert.match(
-      a.sent[0].text,
-      /^\[watchdog\] sh_2: no output for 5m \(running 5m, pid 200\)/,
-      "the time spent waiting did not count",
-    );
-    assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^sh_2: /);
+    assert.notEqual(sharedState(), old);
+    assert.equal(globalThis[Symbol.for("opencode-watchdog/state-2")], sharedState());
   } finally {
-    delete globalThis[LEGACY_KEY];
+    delete globalThis[V02.key];
   }
 });
+
+for (const older of OLDER_VERSIONS) {
+  test(`what counts as a live instance of ${older.name}`, () => {
+    const scope = {};
+    assert.equal(olderAlive(scope), null);
+    scope[older.key] = {};
+    assert.equal(olderAlive(scope), null);
+    scope[older.key] = { instances: new Set() };
+    assert.equal(olderAlive(scope), null, "every one of them removed");
+    scope[older.key].instances.add({ disposed: true });
+    assert.equal(olderAlive(scope), null, "disposed, not yet removed");
+    scope[older.key].instances.add({ disposed: false });
+    assert.equal(olderAlive(scope), older);
+    for (const odd of [
+      { instances: 5 },
+      { instances: null },
+      {
+        get instances() {
+          throw new Error("odd");
+        },
+      },
+    ]) {
+      scope[older.key] = odd;
+      assert.equal(olderAlive(scope), null, "a state this version does not understand");
+    }
+  });
+
+  test(`while ${older.name} is alive in the process this version watches nothing, and takes over when it is gone`, async () => {
+    const old = { disposed: false };
+    globalThis[older.key] = { instances: new Set([old]) };
+    try {
+      const w = world();
+      const a = w.instance("/a");
+      w.session("ses_1");
+      assert.deepEqual(w.warnings, [older.warning], "said at once, when the instance is added");
+      assert.ok(w.warnings[0].startsWith(`[watchdog] ${older.name} is loaded in this server too;`));
+
+      // A launch is left to the old version, exactly as its hook made it.
+      const launch = () =>
+        older === V01
+          ? {
+              command: legacyTagged(KILL_COMMAND, FIRST_TAG),
+              shell: "/bin/zsh",
+              env: { [LEGACY_CLAIM_ENV]: "/old/claim" },
+            }
+          : { command: addTag(KILL_COMMAND, FIRST_TAG), shell: "/bin/zsh", env: { [CLAIM_ENV]: "/old/claim" } };
+      const event = launch();
+      beforeCreate(w.state, w.io, a, event, w.newTag);
+      assert.deepEqual(event, launch());
+      assert.equal(w.state.issued.size, 0);
+
+      // Events are ignored, ticks do nothing, the tool says why.
+      w.shell("sh_1", { pid: 100 });
+      assert.equal(w.state.shells.size + w.state.pending.size + w.state.done.size, 0);
+      w.advance(TICK);
+      assert.equal(await tick(w.state, w.io, a), false);
+      await w.run(a, 10 * MIN);
+      assert.equal(a.sent.length, 0);
+      assert.equal(await toolCall(w.state, w.io, a, {}, "ses_1"), older.tool);
+      assert.equal(w.warnings.length, 1, "said once");
+      assert.deepEqual(
+        w.logs.filter((entry) => entry.kind === "legacy-waiting"),
+        [{ kind: "legacy-waiting", version: older.name }],
+      );
+
+      // The old one is unloaded: this version takes over from the next event and tick on.
+      old.disposed = true;
+      w.shell("sh_2", { pid: 200 });
+      assert.deepEqual([...w.state.shells.keys()], ["sh_2"], "sh_1 was never seen");
+      assert.equal(w.logs.filter((entry) => entry.kind === "legacy-gone").length, 1);
+      await w.run(a, 5.5 * MIN);
+      assert.equal(a.sent.length, 1);
+      assert.match(
+        a.sent[0].text,
+        /^\[watchdog\] sh_2: no output for 5m \(running 5m, pid 200\)/,
+        "the time spent waiting did not count",
+      );
+      assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^sh_2: /);
+    } finally {
+      delete globalThis[older.key];
+    }
+  });
+}
 
 test("what 0.1.x put into a launch is taken out, in the text and in the environment", async () => {
   const { w, a } = await started();
