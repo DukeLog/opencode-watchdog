@@ -29,11 +29,16 @@ const KILL_COMMAND = "# watchdog: kill-silence=2m silence=off\n./job.sh";
 
 function deferred() {
   let resolve;
-  const promise = new Promise((done) => (resolve = done));
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
   return { promise, resolve };
 }
 
-const settle = () => new Promise((done) => setImmediate(done));
+const settle = () =>
+  new Promise((done) => {
+    setImmediate(done);
+  });
 
 /** A fake machine: clock, output files, live pids, the claims of guards, sessions. */
 function world() {

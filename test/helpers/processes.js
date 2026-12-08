@@ -143,7 +143,9 @@ async function race(promise, ms) {
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
   /** @type {Promise<typeof TIMED_OUT>} */
-  const late = new Promise((resolve) => (timer = setTimeout(() => resolve(TIMED_OUT), ms)));
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+  });
   try {
     return await Promise.race([promise, late]);
   } finally {
@@ -251,4 +253,7 @@ export async function until(check, ms = 8000) {
 }
 
 /** @param {number} ms */
-export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const pause = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
