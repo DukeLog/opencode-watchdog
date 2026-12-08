@@ -13,7 +13,8 @@ project.
 
 ## Reporting
 
-Report unacceptable behaviour to [dukelog@gmail.com](mailto:dukelog@gmail.com). Reports are kept confidential. Comments that break this
-code can be edited or removed, and their authors warned or blocked, as the covenant's
+Report unacceptable behaviour to [dukelog@gmail.com](mailto:dukelog@gmail.com). Reports are kept
+confidential. Comments that break this code can be edited or removed, and their authors warned or
+blocked, as the covenant's
 [enforcement guidelines](https://www.contributor-covenant.org/version/2/1/code_of_conduct/#enforcement-guidelines)
 describe.
