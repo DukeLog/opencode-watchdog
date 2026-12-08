@@ -2,11 +2,11 @@
 <title id="t">How opencode-watchdog works</title>
 <desc id="d">The agent starts a background command or a subagent and goes idle. The work stops moving. The watchdog follows its output and the server events, notices that nothing moves, and sends the agent a report that wakes it up. The agent decides: keep waiting, ask the subagent, snooze, or stop the work.</desc>
 <style>
-.title { font: 600 16px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #1f2328; }
-.body { font: 400 13.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #59636e; }
-.label { font: 500 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #59636e; }
+.title { font: 600 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #1f2328; }
+.body { font: 400 14.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #59636e; }
+.label { font: 500 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #59636e; }
 .mono { font: 600 12.5px ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace; }
-.decide { font: 500 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #1f2328; }
+.decide { font: 500 15px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; fill: #1f2328; }
 .pulse { animation: pulse 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
 .flow { stroke-dasharray: 6 6; animation: flow 1.2s linear infinite; }
@@ -15,24 +15,24 @@
 </style>
 <rect x="12" y="36" width="192" height="124" rx="12" fill="#ffffff" stroke="#d1d9e0" stroke-width="1.5"/>
 <text x="30" y="68" class="title">Your agent</text>
-<text x="30" y="94" class="body">starts a build, a deploy</text>
-<text x="30" y="114" class="body">or a subagent, then</text>
-<text x="30" y="134" class="body">goes idle waiting</text>
+<text x="30" y="96" class="body">starts a build, a deploy</text>
+<text x="30" y="117" class="body">or a subagent, then</text>
+<text x="30" y="138" class="body">goes idle waiting</text>
 <rect x="272" y="36" width="192" height="124" rx="12" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
 <text x="290" y="68" class="title">The work</text>
-<text x="290" y="94" class="body">hangs: a call with no</text>
-<text x="290" y="114" class="body">timeout, a prompt, a</text>
-<text x="290" y="134" class="body">model that went quiet</text>
+<text x="290" y="96" class="body">hangs: a call with no</text>
+<text x="290" y="117" class="body">timeout, a prompt, a</text>
+<text x="290" y="138" class="body">model that went quiet</text>
 <rect x="532" y="36" width="192" height="124" rx="12" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
 <text x="550" y="68" class="title">opencode-watchdog</text>
-<text x="550" y="94" class="body">follows its output and</text>
-<text x="550" y="114" class="body">the server's events:</text>
-<text x="550" y="134" class="body">nothing moves</text>
+<text x="550" y="96" class="body">follows its output and</text>
+<text x="550" y="117" class="body">the server's events:</text>
+<text x="550" y="138" class="body">nothing moves</text>
 <rect x="780" y="36" width="192" height="124" rx="12" fill="#ffffff" stroke="#0969da" stroke-width="1.5"/>
 <text x="798" y="68" class="title">A short report</text>
-<text x="798" y="94" class="body">wakes the agent and</text>
-<text x="798" y="114" class="body">says what was seen,</text>
-<text x="798" y="134" class="body">with what it can do</text>
+<text x="798" y="96" class="body">wakes the agent and</text>
+<text x="798" y="117" class="body">says what was seen,</text>
+<text x="798" y="138" class="body">with what it can do</text>
 <rect x="362" y="23" width="92" height="26" rx="13" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
 <circle class="pulse" cx="378" cy="36" r="5" fill="#cf222e"/>
 <text x="389" y="40.5" class="mono" fill="#cf222e">stalled</text>
