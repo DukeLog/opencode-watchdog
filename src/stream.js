@@ -1,6 +1,17 @@
+// @ts-check
 // The event stream of the server, followed for as long as the plugin instance lives.
 
-/** Resolves after ms, or as soon as the signal aborts. Leaves no listener behind. */
+/**
+ * The part of the plugin context this module uses.
+ * @typedef {{ event: { subscribe(input: { types: readonly string[], signal: AbortSignal }): AsyncIterable<any> } }} EventSource
+ */
+
+/**
+ * Resolves after ms, or as soon as the signal aborts. Leaves no listener behind.
+ * @param {number} ms
+ * @param {AbortSignal} signal
+ * @returns {Promise<void>}
+ */
 export function sleep(ms, signal) {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -18,6 +29,12 @@ export function sleep(ms, signal) {
 /**
  * Feeds events of the given types to onEvent until the signal aborts. A stream that ends or fails is
  * opened again: commands started while it is down go unseen, so the first retry comes quickly.
+ * @param {EventSource} ctx
+ * @param {readonly string[]} types
+ * @param {AbortSignal} signal
+ * @param {(event: any) => void} onEvent
+ * @param {(error: unknown) => void} onError
+ * @param {{ firstDelay?: number, maxDelay?: number }} [delays]
  */
 export async function follow(ctx, types, signal, onEvent, onError, { firstDelay = 1000, maxDelay = 30_000 } = {}) {
   let delay = firstDelay;
