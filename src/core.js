@@ -402,6 +402,10 @@ export function createRecord(raw, settings, notes = []) {
     // the record from its `shell.created` event (see GENERATION in watchdog.js).
     directed: raw.directed === true,
     generation: raw.generation ?? 1,
+    // The tool call that started the command, and whether it was sent to the background: the output
+    // of a foreground command is progress of the subagent that waits for it.
+    callID: raw.callID ?? null,
+    background: raw.background === true,
     rev: 0,
     clock: 0,
 

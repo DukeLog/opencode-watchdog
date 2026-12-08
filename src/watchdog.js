@@ -5,30 +5,45 @@
 // world goes through `io`, so the whole thing can be driven by tests.
 
 import {
+  CHILD_EVENTS,
   CLAIM_ENV,
   DAY,
   KILL_SETTINGS,
   LEGACY_CLAIM_ENV,
   absorb,
   addTag,
+  applyChildEvent,
+  applyChildSettings,
   applySettings,
   budgetFooter,
+  childBlock,
+  childSettings,
+  childShellOutput,
+  childStatus,
   commit,
+  commitChild,
   composeMessage,
+  createChild,
   createRecord,
   decide,
+  decideChild,
+  expireChildSnooze,
   expireSnooze,
   killArmed,
   killNotice,
   killOffNotice,
   killReason,
   killRefusedNotice,
+  parseChildSettings,
   parseDirective,
   parseDuration,
   parseSettings,
+  progressAt,
   reportBlock,
   resolveSettings,
+  restartChild,
   setObserve,
+  settleChild,
   splitLines,
   splitTag,
   statusBlock,
@@ -60,9 +75,21 @@ const CLAIM_TRIES = 2;
 const CLAIM_LINGER = 60_000;
 const STOP_PATIENCE = 30_000;
 const DEFAULT_TICK = 30_000;
+const SEEN_CAP = 4000;
+const NOT_CHILD_CAP = 2000;
+const LOOKUP_EVENTS_CAP = 500;
+const LOOKUP_RETRY = 60_000;
+const CHILD_IDLE_TTL = 6 * 60 * 60_000;
+const CHILDREN_CAP = 1000;
 
 export function createState() {
   return {
+    children: new Map(), // sessionID -> record of a watched subagent
+    lookups: new Map(), // sessionID -> { events, phase }: is this session a subagent? Being asked.
+    lookupFailed: new Map(), // sessionID -> mono: a lookup that failed, not tried again for a while
+    notChildren: new Set(), // sessions that are no subagent to watch (LRU)
+    childOff: new Set(), // subagents their parent stopped watching, until the server restarts
+    seen: new Set(), // ids of session events already taken in, whichever instance got them first (LRU)
     shells: new Map(), // id -> record of a watched command
     pending: new Map(), // id -> { raw, at }: commands of a location without a live instance
     done: new Map(), // id -> obs: commands that are over, so a late event cannot revive them
@@ -196,7 +223,11 @@ export function beforeCreate(state, io, inst, event, newTag) {
   event.command = addTag(command, tag);
 }
 
-export function handleEvent(state, io, event) {
+/**
+ * One event of the server. inst: the instance whose stream it came in; every instance receives every
+ * event, so what is done here must not depend on which one it is.
+ */
+export function handleEvent(state, io, event, inst = null) {
   if (waiting(state, io)) return;
   const data = event?.data ?? {};
   switch (event?.type) {
@@ -207,12 +238,22 @@ export function handleEvent(state, io, event) {
       return onGone(state, data.id);
     case "session.deleted":
       return forgetSession(state, data.sessionID);
+    case "session.archived":
+      return forgetChildren(state, data.sessionID);
+    case "session.created":
+      return onSessionCreated(state, io, inst, data, event.location);
+    case "session.moved":
+      return onMoved(state, data);
   }
+  if (CHILD_TYPES.has(event?.type)) onChildEvent(state, io, inst, event);
 }
 
 // How a record is made from a `shell.created` event. 2: settings and tag are read from the head of the
 // command; before that, from its first line alone.
 const GENERATION = 2;
+
+const callOf = (info) => (typeof info?.metadata?.callID === "string" ? info.metadata.callID : null);
+const backgroundOf = (info) => info?.metadata?.background === true;
 
 /**
  * A command that is known already, and its event once more. Nothing to do, but for one case: while a
@@ -260,6 +301,8 @@ function reread(state, io, id, info) {
     dir: known.dir,
     workspace: known.workspace,
     startedWall: known.startedWall,
+    callID: known.callID ?? callOf(info),
+    background: known.background ?? backgroundOf(info),
     generation: GENERATION,
   };
   state.shells.delete(id);
@@ -308,6 +351,8 @@ function onCreated(state, io, info, location) {
     dir: location.directory,
     workspace: location.workspaceID ?? null,
     startedWall: started,
+    callID: callOf(info),
+    background: backgroundOf(info),
     generation: GENERATION,
   };
   const owner = ownerOf(state, raw);
@@ -368,6 +413,231 @@ function forgetSession(state, sessionID) {
   for (const [id, entry] of state.pending) if (entry.raw.sessionID === sessionID) onGone(state, id);
   state.notices.delete(sessionID);
   state.sessions.delete(sessionID);
+  forgetChildren(state, sessionID);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Subagents
+//
+// A child is found when it is created, or, if that was missed (the plugin was loaded later, the stream
+// was down), by the first event of its work: the session is looked up once, and its events wait in
+// order until the answer is in. A session without a parent is remembered as such. The record belongs
+// to the instance of the parent's location: its options, its delivery.
+
+const CHILD_TYPES = new Set(CHILD_EVENTS);
+
+/** LRU set: a hit moves the key to the fresh end. */
+function remember(set, key, cap) {
+  set.delete(key);
+  set.add(key);
+  if (set.size > cap) set.delete(set.values().next().value);
+}
+
+const subagentsWanted = (state) => [...state.instances].some((inst) => !inst.disposed && inst.options.subagents);
+
+function anyInstance(state, preferred) {
+  if (preferred && !preferred.disposed) return preferred;
+  for (const inst of state.instances) if (!inst.disposed) return inst;
+  return null;
+}
+
+/** The live instance of the parent's location, if it watches subagents. Nobody else acts on the child. */
+export function ownerOfChild(state, child) {
+  if (child.parentDir === null) return null;
+  let owner = null;
+  for (const inst of state.instances) {
+    if (inst.disposed || inst.dir !== child.parentDir) continue;
+    if (child.parentWorkspace !== undefined && (inst.workspace ?? null) !== (child.parentWorkspace ?? null)) continue;
+    owner = inst;
+  }
+  return owner?.options.subagents ? owner : null;
+}
+
+function addChild(state, io, raw) {
+  const owner = ownerOfChild(state, raw);
+  const child = createChild(raw, childSettings(owner?.options));
+  child.from = owner?.options ?? null; // the options its settings were taken from
+  child.tuned = new Set(); // settings given through the tool
+  child.seenAt = state.obs;
+  child.missing = 0;
+  child.paused = false;
+  state.children.set(child.id, child);
+  // The oldest one goes; if it acts again, it is found again.
+  if (state.children.size > CHILDREN_CAP) state.children.delete(state.children.keys().next().value);
+  (owner?.io ?? io).log({ kind: "subagent", id: child.id, parentID: child.parentID, phase: child.phase });
+  return child;
+}
+
+function forgetChild(state, sessionID) {
+  state.children.delete(sessionID);
+  state.lookups.delete(sessionID);
+  remember(state.notChildren, sessionID, NOT_CHILD_CAP);
+}
+
+/** A session is gone or archived: no alarms about it, nor about its children. */
+function forgetChildren(state, sessionID) {
+  if (typeof sessionID !== "string") return;
+  if (state.children.has(sessionID) || state.lookups.has(sessionID)) forgetChild(state, sessionID);
+  for (const child of [...state.children.values()]) if (child.parentID === sessionID) forgetChild(state, child.id);
+}
+
+function takeEvent(state, child, event) {
+  child.seenAt = state.obs;
+  applyChildEvent(child, event);
+}
+
+function onSessionCreated(state, io, inst, data, location) {
+  const sessionID = data.sessionID;
+  if (typeof sessionID !== "string") return;
+  if (typeof data.parentID !== "string") return void remember(state.notChildren, sessionID, NOT_CHILD_CAP);
+  if (state.children.has(sessionID) || state.childOff.has(sessionID) || !subagentsWanted(state)) return;
+  const at = data.location ?? location;
+  const child = addChild(state, io, {
+    id: sessionID,
+    parentID: data.parentID,
+    agent: data.agent,
+    title: data.title,
+    childDir: at?.directory ?? null,
+    childWorkspace: at?.workspaceID ?? null,
+    parentDir: null,
+    phase: "idle",
+  });
+  // Events that came while the session was being looked up are its first ones.
+  const lookup = state.lookups.get(sessionID);
+  state.lookups.delete(sessionID);
+  for (const event of lookup?.events ?? []) takeEvent(state, child, event);
+  const via = anyInstance(state, inst);
+  if (via) void locateParent(state, io, via, child);
+}
+
+/** Where the parent is decides who owns the child. Asked once; without an answer, where the child is. */
+async function locateParent(state, io, inst, child) {
+  let parent = null;
+  let error = null;
+  try {
+    parent = await withTimeout(inst.ctx.session.get({ sessionID: child.parentID }), API_TIMEOUT);
+    if (!parent) error = Object.assign(new Error("session not found"), { status: 404 });
+  } catch (caught) {
+    error = caught;
+  }
+  if (state.children.get(child.id) !== child) return;
+  if (error && isNotFound(error)) return void forgetChild(state, child.id);
+  if (child.parentDir !== null) return; // moved meanwhile: that is newer
+  const directory = parent?.location?.directory;
+  child.parentDir = typeof directory === "string" ? directory : child.childDir;
+  if (typeof directory !== "string") {
+    io.log({ kind: "parent-unknown", id: child.id, parentID: child.parentID, error: String(error?.message ?? error) });
+  }
+}
+
+function onMoved(state, data) {
+  const at = data.location;
+  if (typeof data.sessionID !== "string" || typeof at?.directory !== "string") return;
+  // The owner follows the parent; a child that moves stays with it.
+  const moved = state.children.get(data.sessionID);
+  if (moved) {
+    moved.childDir = at.directory;
+    moved.childWorkspace = at.workspaceID ?? null;
+  }
+  for (const child of state.children.values()) {
+    if (child.parentID !== data.sessionID) continue;
+    child.parentDir = at.directory;
+    child.parentWorkspace = at.workspaceID ?? null;
+  }
+}
+
+function onChildEvent(state, io, inst, event) {
+  const sessionID = event.data?.sessionID;
+  if (typeof sessionID !== "string" || state.childOff.has(sessionID) || state.notChildren.has(sessionID)) return;
+  // Every instance gets every event: each is taken in once, by its id.
+  if (typeof event.id === "string") {
+    if (state.seen.has(event.id)) return;
+    remember(state.seen, event.id, SEEN_CAP);
+  }
+  const child = state.children.get(sessionID);
+  if (child) return takeEvent(state, child, event);
+  const lookup = state.lookups.get(sessionID);
+  if (lookup) {
+    if (lookup.events.length < LOOKUP_EVENTS_CAP) lookup.events.push(event);
+    return;
+  }
+  if (!subagentsWanted(state)) return;
+  const failed = state.lookupFailed.get(sessionID);
+  if (failed !== undefined && io.mono() - failed < LOOKUP_RETRY) return;
+  const via = anyInstance(state, inst);
+  if (via) lookUp(state, io, via, sessionID, [event], "unknown");
+}
+
+/** Is the session a child? Its events wait in order meanwhile. phase: what the child is known to be doing. */
+function lookUp(state, io, inst, sessionID, events, phase) {
+  const lookup = { events, phase };
+  state.lookups.set(sessionID, lookup);
+  void discover(state, io, inst, sessionID, lookup);
+}
+
+async function discover(state, io, inst, sessionID, lookup) {
+  let verdict;
+  try {
+    const session = await withTimeout(inst.ctx.session.get({ sessionID }), API_TIMEOUT);
+    if (!session || typeof session.parentID !== "string" || session.time?.archived) verdict = { child: false };
+    else {
+      let parentDir = null;
+      try {
+        const parent = await withTimeout(inst.ctx.session.get({ sessionID: session.parentID }), API_TIMEOUT);
+        if (!parent || parent.time?.archived) verdict = { child: false };
+        else parentDir = typeof parent.location?.directory === "string" ? parent.location.directory : null;
+      } catch (error) {
+        // Nobody to tell about it; or, if the parent could not be asked, it is where the child is.
+        if (isNotFound(error)) verdict = { child: false };
+      }
+      verdict ??= { child: true, session, parentDir: parentDir ?? session.location?.directory ?? null };
+    }
+  } catch (error) {
+    verdict = isNotFound(error) ? { child: false } : { failed: String(error?.message ?? error) };
+  }
+  if (state.lookups.get(sessionID) !== lookup) return;
+  state.lookups.delete(sessionID);
+  if (verdict.failed) {
+    state.lookupFailed.set(sessionID, io.mono());
+    return void io.log({ kind: "lookup-failed", sessionID, error: verdict.failed });
+  }
+  if (!verdict.child) return void remember(state.notChildren, sessionID, NOT_CHILD_CAP);
+  if (state.childOff.has(sessionID)) return;
+  const { session } = verdict;
+  const child =
+    state.children.get(sessionID) ??
+    addChild(state, io, {
+      id: sessionID,
+      parentID: session.parentID,
+      agent: session.agent,
+      title: session.title,
+      childDir: session.location?.directory ?? null,
+      parentDir: verdict.parentDir,
+      phase: lookup.phase,
+    });
+  for (const event of lookup.events) takeEvent(state, child, event);
+}
+
+/**
+ * Subagents at work when the plugin starts, if the server can list them (and the client of the
+ * plugin offers it). They are counted from now on.
+ */
+export async function discoverActive(state, io, inst) {
+  const active = inst.ctx.session?.active;
+  if (typeof active !== "function" || waiting(state, io) || !subagentsWanted(state)) return;
+  let result;
+  try {
+    result = await withTimeout(active.call(inst.ctx.session), API_TIMEOUT);
+  } catch (error) {
+    return void io.log({ kind: "active-error", error: String(error?.message ?? error) });
+  }
+  const sessions = result?.data ?? result;
+  if (!sessions || typeof sessions !== "object") return;
+  for (const sessionID of Object.keys(sessions)) {
+    if (!sessionID.startsWith("ses") || state.children.has(sessionID) || state.lookups.has(sessionID)) continue;
+    if (state.notChildren.has(sessionID) || state.childOff.has(sessionID)) continue;
+    lookUp(state, io, inst, sessionID, [], "running");
+  }
 }
 
 function notify(state, target, text) {
@@ -403,6 +673,7 @@ export async function tick(state, io, inst) {
     const run = { state, io, held, delta, gap };
 
     sweep(run);
+    advanceChildren(run);
     await observe(run);
     if (held()) await bind(run);
     if (held()) await enforce(run);
@@ -432,14 +703,62 @@ function sweep({ state, io }) {
     if (fresh.length) state.notices.set(sessionID, fresh);
     else state.notices.delete(sessionID);
   }
+  for (const [sessionID, at] of state.lookupFailed) if (io.mono() - at >= LOOKUP_RETRY) state.lookupFailed.delete(sessionID);
+  // A child that has done nothing for hours is forgotten; if it acts again, it is found again.
+  for (const child of [...state.children.values()]) {
+    if (child.phase !== "running" && !child.checkAt && state.obs - child.seenAt > CHILD_IDLE_TTL) state.children.delete(child.id);
+  }
   const watched = new Set();
   for (const rec of state.shells.values()) watched.add(rec.sessionID);
+  for (const child of state.children.values()) watched.add(child.parentID);
   for (const [sessionID, book] of state.sessions) {
     book.wakes = book.wakes.filter((at) => state.obs - at < DAY);
     // What was sent last is remembered for a day: with resume off it decides whether more may follow.
     const recent = book.sentObs !== null && state.obs - book.sentObs < DAY;
     if (!book.wakes.length && !recent && !watched.has(sessionID) && !state.notices.has(sessionID)) state.sessions.delete(sessionID);
   }
+}
+
+/**
+ * The clocks of the children. A child's time runs only while the instance of its parent's location is
+ * there and the pass follows the last one without a gap; after a pause, silence is counted afresh.
+ */
+function advanceChildren({ state, delta, gap }) {
+  for (const child of state.children.values()) {
+    const owner = ownerOfChild(state, child);
+    if (!owner) {
+      child.paused = true;
+      continue;
+    }
+    // The defaults of its owner, which may have been unknown when it was found, or changed with the
+    // parent's location; settings the parent gave through the tool stay.
+    if (child.from !== owner.options) {
+      child.from = owner.options;
+      const defaults = childSettings(owner.options);
+      for (const key of Object.keys(defaults)) if (!child.tuned.has(key)) child.settings[key] = defaults[key];
+    }
+    child.clock += delta;
+    if (gap || child.paused) restartChild(child);
+    child.paused = false;
+  }
+}
+
+/** The foreground command a child is waiting for in its open call: how long its output has been quiet. */
+function foregroundOf(state, child) {
+  const open = new Set([...child.calls.values()].map((call) => call.id));
+  for (const rec of state.shells.values()) {
+    if (rec.sessionID !== child.id || rec.background || !open.has(rec.callID)) continue;
+    return { quietFor: rec.clock - Math.max(rec.lastGrowth, rec.okSince) };
+  }
+  return null;
+}
+
+/** Commands of the child still running: after its turn they are what it waits for. */
+function commandsOf(state, sessionID) {
+  let count = 0;
+  for (const rec of state.shells.values()) if (rec.sessionID === sessionID) count += 1;
+  for (const { raw } of state.pending.values()) if (raw.sessionID === sessionID) count += 1;
+  return count;
 }
 
 const errorCode = (error) => String(error?.code ?? error?.name ?? "error");
@@ -525,7 +844,11 @@ async function observe({ state, io, held, delta, gap }) {
     rec.size = seen.size;
     rec.offset = seen.offset;
     setObserve(rec, "ok");
+    const before = progressAt(rec);
     absorb(rec, seen);
+    // New output of a foreground command is progress of the subagent that waits for it.
+    const child = rec.callID && !rec.background ? state.children.get(rec.sessionID) : undefined;
+    if (child && progressAt(rec) !== before) childShellOutput(child, rec.callID);
   }
 }
 
@@ -682,7 +1005,7 @@ async function deliver(run) {
   const { state } = run;
   const batches = new Map();
   const batchOf = (sessionID, owner) => {
-    if (!batches.has(sessionID)) batches.set(sessionID, { owner, items: [] });
+    if (!batches.has(sessionID)) batches.set(sessionID, { owner, items: [], children: [] });
     return batches.get(sessionID);
   };
   for (const rec of state.shells.values()) {
@@ -692,6 +1015,15 @@ async function deliver(run) {
     const decision = decide(rec, owner.options);
     if (decision.stall || decision.periodic) batchOf(rec.sessionID, owner).items.push({ rec, decision, rev: rec.rev });
   }
+  // A child is reported to its parent, together with the parent's own commands.
+  for (const child of state.children.values()) {
+    const owner = ownerOfChild(state, child);
+    if (!owner) continue;
+    settleChild(child, owner.options);
+    expireChildSnooze(child, owner.options);
+    const decision = decideChild(child, owner.options);
+    if (decision.stall) batchOf(child.parentID, owner).children.push({ child, owner, decision, rev: child.rev });
+  }
   for (const [sessionID, notices] of state.notices) {
     const owner = ownerOf(state, notices[0]);
     if (owner) batchOf(sessionID, owner);
@@ -700,14 +1032,15 @@ async function deliver(run) {
   await Promise.allSettled([...batches].map(([sessionID, batch]) => deliverSession(run, sessionID, batch)));
 }
 
-async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, items }) {
+async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, items, children }) {
   const io = owner.io ?? tickIO;
   const options = owner.options;
   const book = bookOf(state, sessionID);
   const budgetLeft = () => options.maxWakes === 0 || book.wakes.length < options.maxWakes;
   // A stall report needs room in the session budget, unless the agent asked for the check (snooze).
+  // Commands and children of a session share it.
   const wanted = ({ decision }) => decision.periodic || decision.forced || (decision.stall && budgetLeft());
-  if (!state.notices.has(sessionID) && !items.some(wanted)) return;
+  if (!state.notices.has(sessionID) && !items.some(wanted) && !children.some(wanted)) return;
 
   let session;
   try {
@@ -728,21 +1061,37 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, i
   if (!options.resume && book.sentWall && Number(time.busy ?? 0) <= book.sentWall) return;
 
   const current = (item) => state.shells.get(item.rec.id) === item.rec && item.rec.rev === item.rev && !item.rec.killed;
+  const currentChild = (item) => state.children.get(item.child.id) === item.child && item.child.rev === item.rev;
   let live = items.filter((item) => current(item) && wanted(item));
-  await Promise.all(live.map(async (item) => (item.tail = await readTail(io, item.rec, options.tailLines))));
+  let kids = children.filter((item) => currentChild(item) && wanted(item));
+  await Promise.all([
+    ...live.map(async (item) => (item.tail = await readTail(io, item.rec, options.tailLines))),
+    ...kids.map(async (item) => (item.atWork = await stillAtWork(state, io, owner, item.child))),
+  ]);
   if (!held() || owner.disposed) return;
 
   // From here to the send nothing awaits: what is committed is exactly what goes out.
   live = live.filter((item) => current(item) && wanted(item));
+  // A child is decided again: progress that came in meanwhile takes its report back.
+  kids = kids.filter((item) => {
+    if (!item.atWork || !currentChild(item)) return false;
+    item.decision = decideChild(item.child, item.owner.options);
+    return item.decision.stall && wanted(item);
+  });
   const notices = state.notices.get(sessionID) ?? [];
-  if (!live.length && !notices.length) return;
+  if (!live.length && !kids.length && !notices.length) return;
 
   const blocks = live.map((item) => {
     const outcome = commit(item.rec, item.decision, options);
     return { id: item.rec.id, text: reportBlock({ ...item, outcome }) };
   });
+  const wall = io.wall();
+  for (const item of kids) {
+    const outcome = commitChild(item.child, item.decision, item.owner.options);
+    blocks.push({ id: item.child.id, text: childBlock({ ...item, outcome, shell: foregroundOf(state, item.child), wall }) });
+  }
   let footer = "";
-  if (live.some((item) => item.decision.stall)) {
+  if (live.some((item) => item.decision.stall) || kids.length) {
     book.wakes.push(state.obs);
     if (options.maxWakes > 0 && book.wakes.length === options.maxWakes) {
       footer = budgetFooter(options.maxWakes, DAY - (state.obs - book.wakes[0]));
@@ -757,10 +1106,40 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, i
   // not hammered on every tick.
   try {
     await withTimeout(owner.ctx.session.synthetic({ sessionID, text, delivery: "queue", resume: options.resume }), API_TIMEOUT);
-    io.log({ kind: "report", sessionID, shells: blocks.map((block) => block.id), notices: notices.length });
+    io.log({ kind: "report", sessionID, shells: live.map((item) => item.rec.id), subagents: kids.map((item) => item.child.id), notices: notices.length });
   } catch (error) {
     io.log({ kind: "send-failed", sessionID, error: String(error?.message ?? error) });
   }
+}
+
+/**
+ * Is the child still there and at work, as the server sees it? One that is gone is forgotten after a
+ * second answer of the kind; one the server calls idle ended its turn without the event of it.
+ */
+async function stillAtWork(state, io, owner, child) {
+  let session;
+  try {
+    session = await withTimeout(owner.ctx.session.get({ sessionID: child.id }), API_TIMEOUT);
+    if (!session) throw Object.assign(new Error("session not found"), { status: 404 });
+  } catch (error) {
+    if (state.children.get(child.id) !== child) return false;
+    io.log({ kind: "subagent-error", id: child.id, error: String(error?.message ?? error) });
+    if (isNotFound(error) && ++child.missing >= 2) forgetChild(state, child.id);
+    return false;
+  }
+  if (state.children.get(child.id) !== child) return false;
+  child.missing = 0;
+  const time = session.time ?? {};
+  if (time.archived) {
+    forgetChild(state, child.id);
+    return false;
+  }
+  if (Number.isFinite(time.idle) && time.idle > Number(time.busy ?? 0)) {
+    applyChildEvent(child, { type: "session.idle", data: { sessionID: child.id } });
+    io.log({ kind: "subagent-idle", id: child.id });
+    return false;
+  }
+  return true;
 }
 
 async function readTail(io, rec, maxLines) {
@@ -783,16 +1162,29 @@ async function readTail(io, rec, maxLines) {
 
 const TOOL_FIELDS = new Set(["id", "off", "snooze", "silence", "loop", "report", "killSilence", "killRuntime"]);
 
+/** Children of a session that are watched: those whose owner is there and watches subagents. */
+function childrenOf(state, sessionID) {
+  return [...state.children.values()].filter((child) => child.parentID === sessionID && ownerOfChild(state, child));
+}
+
+function childText(state, child, options) {
+  return childStatus(child, options, { background: commandsOf(state, child.id), shell: foregroundOf(state, child) });
+}
+
 function listText(state, inst, sessionID) {
   const blocks = [];
   for (const rec of state.shells.values()) {
     if (rec.sessionID === sessionID) blocks.push(statusBlock(rec, (ownerOf(state, rec) ?? inst).options));
   }
-  if (!blocks.length) return "No shell command of this session is being watched right now.";
+  for (const child of childrenOf(state, sessionID)) blocks.push(childText(state, child, ownerOfChild(state, child).options));
+  if (!blocks.length) return "No shell command or subagent of this session is being watched right now.";
   return blocks.join("\n\n");
 }
 
-/** The `watchdog` tool: status and per-command settings, for the commands of the calling session only. */
+/**
+ * The `watchdog` tool: status and settings of the commands of the calling session and of its direct
+ * subagents, of nothing else.
+ */
 export async function toolCall(state, io, inst, input, sessionID) {
   if (waiting(state, io)) return LEGACY_TOOL_TEXT;
   const args = input && typeof input === "object" ? input : {};
@@ -800,8 +1192,9 @@ export async function toolCall(state, io, inst, input, sessionID) {
   const id = typeof args.id === "string" ? args.id.trim() : "";
   if (!id) {
     const list = listText(state, inst, sessionID);
-    return given.some((key) => key !== "id") ? `Nothing was changed: give the id of the command (sh_…).\n\n${list}` : list;
+    return given.some((key) => key !== "id") ? `Nothing was changed: give the id of the command (sh_…) or subagent (ses_…).\n\n${list}` : list;
   }
+  if (id.startsWith("ses_")) return childTool(state, io, inst, args, given, sessionID, id);
 
   const rec = state.shells.get(id);
   const own = rec?.sessionID === sessionID ? rec : null;
@@ -861,4 +1254,52 @@ export async function toolCall(state, io, inst, input, sessionID) {
   }
   log(state, io, own, { kind: "tool", id, patch, snooze });
   return statusBlock(own, options) + withdrawn;
+}
+
+/**
+ * The tool for one subagent of the calling session: silence, loop, snooze and off, checked as a whole
+ * before any of it is applied.
+ */
+function childTool(state, io, inst, args, given, sessionID, id) {
+  const child = state.children.get(id);
+  const owner = child ? ownerOfChild(state, child) : null;
+  if (!child || child.parentID !== sessionID || !owner) {
+    return `${id} is not a watched subagent of this session (only direct subagents are, from the first event the watchdog sees of them, and not while subagents are switched off).\n\n${listText(state, inst, sessionID)}`;
+  }
+  const errors = [];
+  const pairs = [];
+  for (const key of given) {
+    if (key === "id" || key === "off" || key === "snooze") continue;
+    if (key === "silence" || key === "loop") pairs.push([key, args[key]]);
+    else if (TOOL_FIELDS.has(key)) errors.push(`${key} is for shell commands; a subagent takes silence, loop (on or off), snooze and off`);
+    else errors.push(`unknown field "${key}"`);
+  }
+  const { patch, errors: invalid } = parseChildSettings(pairs);
+  errors.push(...invalid);
+  if (args.off !== undefined && args.off !== null && typeof args.off !== "boolean") errors.push("off must be true or false");
+  let snooze;
+  if (args.snooze !== undefined && args.snooze !== null) {
+    snooze = parseDuration(args.snooze);
+    if (snooze === undefined) errors.push(`snooze needs a duration like 30m, or off, not "${args.snooze}"`);
+  }
+  const options = owner.options;
+  if (errors.length) return `Nothing was changed: ${errors.join("; ")}.\n\n${childText(state, child, options)}`;
+
+  const log = (entry) => (owner.io ?? io).log({ kind: "tool", id, ...entry });
+  if (args.off === true) {
+    forgetChild(state, id);
+    state.childOff.add(id);
+    log({ off: true });
+    return `Stopped watching subagent ${id} until the server restarts: no more reports about it.`;
+  }
+  if (Object.keys(patch).length) {
+    applyChildSettings(child, patch);
+    for (const key of Object.keys(patch)) child.tuned.add(key);
+  }
+  if (snooze !== undefined) {
+    child.checkAt = snooze > 0 ? child.clock + snooze : 0;
+    child.rev += 1;
+  }
+  log({ patch, snooze });
+  return childText(state, child, options);
 }

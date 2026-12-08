@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import plugin from "../src/index.js";
-import { CLAIM_ENV, guardLine, splitTag } from "../src/core.js";
+import { CHILD_EVENTS, CLAIM_ENV, guardLine, splitTag } from "../src/core.js";
 
 // The plugin keeps the claims of guards under the state directory: give it one of its own here.
 const STATE = mkdtempSync(join(tmpdir(), "watchdog-state-"));
@@ -49,7 +49,15 @@ function fakeContext({ directory, options = {}, failHook = false, failTool = fal
         return { dispose: async () => void ctx.disposed.push("tool") };
       },
     },
-    session: { get: async () => null, synthetic: async () => {} },
+    session: {
+      get: async () => null,
+      synthetic: async () => {},
+      active: async () => {
+        ctx.active += 1;
+        return { data: {} };
+      },
+    },
+    active: 0,
   };
   return ctx;
 }
@@ -76,7 +84,8 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   assert.equal(instancesAt("/index-1")[0].claims, claims());
   assert.ok(existsSync(claims()), "the claims directory is made at setup");
   assert.equal(ctx.streams.length, 1);
-  assert.deepEqual(ctx.streams[0].types, ["shell.created", "shell.exited", "shell.deleted", "session.deleted"]);
+  assert.deepEqual(ctx.streams[0].types, ["shell.created", "shell.exited", "shell.deleted", "session.created", "session.moved", "session.deleted", "session.archived", ...CHILD_EVENTS]);
+  assert.equal(ctx.streams[0].types.some((type) => /delta|streamed|synthetic|durable|status/.test(type)), false, "nothing whose rate is not bounded");
 
   const [tool] = ctx.tools;
   assert.equal(tool.name, "watchdog");
@@ -94,7 +103,9 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   assert.match(firstParagraph, /a comment line under a first comment naming the job/, "where the line goes, so that lists of commands stay readable");
   assert.match(tool.description, /\n# nightly build of the docs\n# watchdog: report=10m silence=off\n\.\/build\.sh\n/, "one whole example");
   const listed = await tool.execute({}, { sessionID: "ses_index" });
-  assert.match(listed.content, /No shell command of this session is being watched/);
+  assert.match(listed.content, /No shell command or subagent of this session is being watched/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ctx.active, 1, "subagents at work are asked for once, at setup");
 
   await cleanup();
   assert.deepEqual(ctx.disposed.sort(), ["hook", "tool"]);

@@ -6,12 +6,23 @@
 // limit was given for that command when it was launched.
 
 import { randomUUID } from "node:crypto";
-import { parseOptions } from "./core.js";
+import { CHILD_EVENTS, parseOptions } from "./core.js";
 import { createIO } from "./io.js";
 import { follow } from "./stream.js";
-import { addInstance, beforeCreate, handleEvent, removeInstance, sharedState, tick, toolCall } from "./watchdog.js";
+import { addInstance, beforeCreate, discoverActive, handleEvent, removeInstance, sharedState, tick, toolCall } from "./watchdog.js";
 
-const EVENTS = ["shell.created", "shell.exited", "shell.deleted", "session.deleted"];
+// Text, reasoning and tool-input deltas are not wanted: their rate is not bounded, and they tell
+// nothing that a step or a call does not.
+const EVENTS = Object.freeze([
+  "shell.created",
+  "shell.exited",
+  "shell.deleted",
+  "session.created",
+  "session.moved",
+  "session.deleted",
+  "session.archived",
+  ...CHILD_EVENTS,
+]);
 
 // Code Mode shows only the first paragraph of a description, cut at about 500 characters. Everything
 // the model has to know before it launches a command is therefore said there, and briefly.
@@ -37,9 +48,9 @@ Arguments of this tool only:
 const TOOL_INPUT = {
   type: "object",
   properties: {
-    id: { type: "string", description: "Shell ID (sh_...). Omit to list the watched commands of this session." },
+    id: { type: "string", description: "Shell ID (sh_...) or subagent session ID (ses_...). Omit to list what is watched for this session." },
     silence: { type: "string", description: 'Stall threshold, e.g. "5m"; "off" disables stall reports.' },
-    loop: { type: "string", enum: ["off", "exact", "shape"], description: "What counts as progress besides new bytes." },
+    loop: { type: "string", enum: ["off", "exact", "shape", "on"], description: 'Commands: what counts as progress besides new bytes. Subagents: "on"/"off", report possible loops.' },
     report: { type: "string", description: 'Interval of unconditional status reports, e.g. "5m"; "off" to stop.' },
     killSilence: { type: "string", description: 'Change or switch "off" a kill-silence limit given at launch.' },
     killRuntime: { type: "string", description: 'Change or switch "off" a kill-runtime limit given at launch.' },
@@ -116,13 +127,15 @@ export default {
         controller.signal,
         (event) => {
           try {
-            handleEvent(state, io, event);
+            handleEvent(state, io, event, inst);
           } catch (error) {
             io.log({ kind: "event-error", type: event?.type, error: String(error?.message ?? error) });
           }
         },
         (error) => io.log({ kind: "subscribe-error", error: String(error?.message ?? error) }),
       );
+      // Subagents already at work, if the server can tell. Others are found by what they do next.
+      void discoverActive(state, io, inst).catch((error) => io.log({ kind: "active-error", error: String(error?.message ?? error) }));
 
       timer = setInterval(() => {
         tick(state, io, inst).catch((error) => io.log({ kind: "tick-error", error: String(error?.stack ?? error) }));
