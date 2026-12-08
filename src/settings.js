@@ -110,7 +110,7 @@ export function parseDuration(value) {
   if (typeof value !== "string") return undefined;
   const text = value.trim().toLowerCase();
   if (OFF_WORDS.has(text)) return 0;
-  if (/^\d+(\.\d+)?$/.test(text)) return clampDuration(Number(text) * 1000);
+  if (/^\d+(?:\.\d+)?$/.test(text)) return clampDuration(Number(text) * 1000);
   let total = 0;
   let pos = 0;
   while (pos < text.length) {
@@ -253,7 +253,8 @@ export function resolveSettings(defaults, directive) {
   return { settings, notes };
 }
 
-export const DIRECTIVE = /^\s*#+\s*watchdog\s*:\s*(.*)$/i;
+// The value starts at its first non-space character: no `\s*` next to `.*`, so matching stays linear.
+export const DIRECTIVE = /^\s*#+\s*watchdog\s*:\s*(\S.*)?$/i;
 // Shells where a first line starting with "#" is a comment.
 const DIRECTIVE_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "fish", "pwsh", "powershell"]);
 
@@ -302,7 +303,7 @@ export function parseDirective(command, shell) {
     if (!match) continue;
     found = true;
     tokens.push(
-      ...match[1]
+      ...(match[1] ?? "")
         .trim()
         .split(/[\s,]+/)
         .filter(Boolean),
@@ -312,7 +313,7 @@ export function parseDirective(command, shell) {
   /** @type {Directive} */
   const directive = { found: true, off: false, pairs: [], errors: [] };
   for (const token of tokens) {
-    if (/^(off|disabled?|none)$/i.test(token)) {
+    if (/^(?:off|disabled?|none)$/i.test(token)) {
       directive.off = true;
       continue;
     }

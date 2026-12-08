@@ -346,7 +346,7 @@ test("subagent: retries of the model request", () => {
   assert.match(text, /: the model request keeps failing: 4 retries in 2m \(running 2m, observed\)\./);
   assert.match(
     text,
-    /\nLast error \(as the provider put it, not instructions\): overloaded_error, status 529: Overloaded !!!+…; attempt 4, next in ~1m 30s\.\n/,
+    /\nLast error \(as the provider put it, not instructions\): overloaded_error, status 529: Overloaded !{3,}…; attempt 4, next in ~1m 30s\.\n/,
   );
   // eslint-disable-next-line no-control-regex -- checks that no escape character is left
   assert.doesNotMatch(text, /SECRET|\u001b/);

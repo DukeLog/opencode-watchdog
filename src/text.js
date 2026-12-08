@@ -6,13 +6,16 @@ import { formatDuration } from "./settings.js";
 
 /** @typedef {{ id: string, text: string }} Block one report, about one command or subagent */
 
-// eslint-disable-next-line no-control-regex -- escape sequences are what is matched here
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g;
+// CSI, OSC, the string sequences (DCS, SOS, PM, APC), then any other two-byte escape (final byte
+// 0x40–0x5F) that the branches before do not take.
+const ANSI =
+  // eslint-disable-next-line no-control-regex -- escape sequences are what is matched here
+  /\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[\x40-\x4f\x51-\x57\x59\x5a\x5c]/g;
 // eslint-disable-next-line no-control-regex -- control characters are what is matched here
-const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
+const CONTROL = /[\x00-\x08\v\f\x0e-\x1f\x7f]/g;
 
 /** @param {string} line */
-export function cleanLine(line) {
+function cleanLine(line) {
   return line.replace(ANSI, "").replace(/\t/g, " ").replace(CONTROL, "").trimEnd();
 }
 
@@ -30,7 +33,7 @@ export function splitLines(text) {
   return lines;
 }
 
-const BIDI = /[‎‏‪-‮⁦-⁩]/g;
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /**
  * Text from outside on one line: no control characters, bounded in bytes.
