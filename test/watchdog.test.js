@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLAIM_ENV, LEGACY_CLAIM_ENV, addTag, createRecord, guardLine, parseOptions, splitTag } from "../src/core.js";
+import { parseOptions } from "../src/settings.js";
+import { CLAIM_ENV, LEGACY_CLAIM_ENV, addTag, guardLine, splitTag } from "../src/guard.js";
+import { createRecord } from "../src/core.js";
 import {
   LEGACY_TOOL_TEXT,
   addInstance,

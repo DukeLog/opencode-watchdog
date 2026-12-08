@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { CLAIM_ENV, addTag } from "../src/core.js";
+import { CLAIM_ENV, addTag } from "../src/guard.js";
 import { createIO, defaultClaims } from "../src/io.js";
 import { ended, exitOf, group, installedShells, pause, processes, run, start, until } from "./helpers/processes.js";
 

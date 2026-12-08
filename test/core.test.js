@@ -1,44 +1,47 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CLAIM_ENV,
-  LEGACY_CLAIM_ENV,
   OPTION_DEFAULTS,
   SETTING_DEFAULTS,
-  absorb,
-  addTag,
-  applySettings,
-  assess,
-  commit,
-  layoutMessage,
-  createMemory,
-  createRecord,
-  cutBytes,
-  decide,
-  feed,
   formatDuration,
-  killReason,
-  guardLine,
-  guardScript,
-  learnedOf,
-  MESSAGE_CAP,
   parseDirective,
   parseDuration,
   parseOptions,
-  reportBlock,
   resolveSettings,
-  setObserve,
   settingKey,
+} from "../src/settings.js";
+import { MESSAGE_CAP, cleanText, cutBytes, layoutMessage, splitLines } from "../src/text.js";
+import {
+  CLAIM_ENV,
+  LEGACY_CLAIM_ENV,
+  addTag,
+  guardLine,
+  guardScript,
+  splitTag,
+  stripTags,
+  wantsTag,
+} from "../src/guard.js";
+import {
+  absorb,
+  applySettings,
+  assess,
+  commit,
+  createMemory,
+  createRecord,
+  decide,
+  feed,
+  killReason,
+  learnedOf,
+  reportBlock,
+  setObserve,
   shapeOf,
   shortCommand,
-  splitLines,
-  splitTag,
   statusBlock,
-  stripTags,
   tailLines,
   taint,
   thresholdOf,
-  wantsTag,
+} from "../src/core.js";
+import {
   applyChildEvent,
   applyChildSettings,
   assessChild,
@@ -48,7 +51,6 @@ import {
   childShellOutput,
   childStatus,
   childThreshold,
-  cleanText,
   commitChild,
   createChild,
   decideChild,
@@ -56,7 +58,7 @@ import {
   parseChildSettings,
   restartChild,
   settleChild,
-} from "../src/core.js";
+} from "../src/subagent.js";
 
 const MIN = 60_000;
 const TAG = "0a1b2c3d-1111-2222-3333-444455556666";

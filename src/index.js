@@ -7,7 +7,8 @@
 // unless a kill limit was given for that command when it was launched, and no subagent is interrupted.
 
 import { randomUUID } from "node:crypto";
-import { CHILD_EVENTS, parseOptions } from "./core.js";
+import { parseOptions } from "./settings.js";
+import { CHILD_EVENTS } from "./subagent.js";
 import { createIO } from "./io.js";
 import { follow } from "./stream.js";
 import {
