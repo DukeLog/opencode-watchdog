@@ -1,0 +1,60 @@
+name: Publish
+
+# Publishes the version of a GitHub release to npm as @dukelog/opencode-watchdog.
+# Authenticates by trusted publishing (OIDC): no npm token is stored anywhere. npmjs.com trusts this
+# workflow file by name, so renaming it breaks publishing until the trusted publisher is updated.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  npm:
+    name: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Trusted publishing needs npm 11.5.1 or newer; Node 24 ships one. No cache in a release build.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Tag matches package.json
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::release tag $TAG does not match version $version in package.json"
+            exit 1
+          fi
+      # The guard is tested in every shell found on the machine; the runner has no zsh of its own.
+      - name: Install zsh
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      # A prerelease goes to the "next" dist-tag, so that @latest only ever gets a full release.
+      - name: Publish
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            npm publish --tag next
+          else
+            npm publish
+          fi

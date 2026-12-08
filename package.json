@@ -1,5 +1,5 @@
 {
-  "name": "opencode-watchdog",
+  "name": "@dukelog/opencode-watchdog",
   "version": "0.3.0",
   "description": "OpenCode plugin: tells the agent when a background shell command or a subagent has gone silent or keeps doing the same thing, so a hung script or a stuck subagent cannot stall a session for hours.",
   "type": "module",
@@ -7,10 +7,10 @@
   "author": "Andrei Loginov",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dukelog/opencode-watchdog.git"
+    "url": "git+https://github.com/DukeLog/opencode-watchdog.git"
   },
-  "homepage": "https://github.com/dukelog/opencode-watchdog#readme",
-  "bugs": "https://github.com/dukelog/opencode-watchdog/issues",
+  "homepage": "https://github.com/DukeLog/opencode-watchdog#readme",
+  "bugs": "https://github.com/DukeLog/opencode-watchdog/issues",
   "keywords": [
     "opencode",
     "opencode-plugin",
@@ -47,5 +47,8 @@
     "globals": "^17.15.0",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
