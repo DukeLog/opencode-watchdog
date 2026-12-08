@@ -500,11 +500,18 @@ What else there is, what CI checks and what the tests need from the machine: [CO
 
 | file | what is in it |
 |---|---|
-| `src/core.js` | the logic without I/O: settings, novelty of output, report schedule, texts, the guard line, what the events of a subagent mean |
+| `src/settings.js` | durations, the settings of a command and its `# watchdog:` line, the plugin options |
+| `src/text.js` | text shared by the reports: cleaning, cutting by bytes, the message they go out in |
+| `src/guard.js` | the tag and guard lines of a kill-limited command |
+| `src/core.js` | a watched command: novelty of its output, stall schedule, kill reason, report texts |
+| `src/subagent.js` | a watched subagent: what its events mean, when it is stuck, report texts |
 | `src/watchdog.js` | registry of commands and subagents, tick, delivery and the tool, behind an injectable `io` |
 | `src/io.js` | the real `io`: clocks, output files, the claims of guards, log |
 | `src/stream.js` | following the server's event stream |
 | `src/index.js` | the plugin entry |
+
+Everything above `watchdog.js` is pure logic, without I/O or clocks. All of `src/` is type-checked
+(JSDoc, `npm run typecheck`).
 
 The tests drive the logic with a fake clock, fake files, fake processes and fake server events, and run
 the guard for real in every supported shell found on the machine: that a guarded command behaves like
