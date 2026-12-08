@@ -3,7 +3,7 @@
 // every wait has a deadline: a guard that misbehaves fails a test with a message, it does not hang
 // the run.
 
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -11,11 +11,13 @@ import { basename } from "node:path";
 /** @typedef {{ pid: number, detached: boolean, exited: Promise<Exit> }} Job */
 /** The part of a node:test context used here. @typedef {{ after(fn: () => void): void }} Scope */
 
-const PS_ENV = { ...process.env, LC_ALL: "C" };
 const TIMED_OUT = Symbol("timed out");
 
 /** How long a process that is expected to end may take, unless a test says otherwise. */
 export const EXIT_DEADLINE = 10_000;
+
+/** Looking at processes with `ps`: how long it may take before it is killed and counts as failed. */
+export const inspection = { deadline: 5000 };
 
 // Processes that may still run. Killed by their test's cleanup, and at the latest when this process
 // exits: a test that times out must not leave anything behind either.
@@ -171,14 +173,41 @@ export async function ended(job) {
 }
 
 /**
- * Lines of `ps`: pid, ppid, pgid and command line of every process. Rejects when ps fails.
+ * Lines of `ps`: pid, ppid, pgid and command line of every process. Rejects when ps fails, and when
+ * it has not answered by the deadline: then it is killed with everything it started, and its output
+ * is let go, so nothing of it can hold up the test. Found on the PATH of the moment.
  * @returns {Promise<string[]>}
  */
 function ps() {
+  const { deadline } = inspection;
+  const child = spawn("ps", ["-A", "-o", "pid=,ppid=,pgid=,args="], {
+    detached: true,
+    stdio: ["ignore", "pipe", "ignore"],
+    env: { ...process.env, LC_ALL: "C" },
+  });
+  /** @type {Job} */
+  const job = { pid: child.pid ?? 0, detached: true, exited: Promise.resolve({ code: null, signal: null }) };
+  live.add(job);
+  let stdout = "";
+  child.stdout?.on("data", (chunk) => (stdout += chunk));
   return new Promise((resolve, reject) => {
-    execFile("ps", ["-A", "-o", "pid=,ppid=,pgid=,args="], { env: PS_ENV }, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(String(stdout).split("\n").filter(Boolean));
+    const timer = setTimeout(() => {
+      kill(job);
+      child.stdout?.destroy();
+      reject(new Error(`ps did not answer within ${deadline} ms`));
+    }, deadline);
+    const done = () => {
+      clearTimeout(timer);
+      live.delete(job);
+    };
+    child.once("error", (error) => {
+      done();
+      reject(error);
+    });
+    child.once("close", (code, signal) => {
+      done();
+      if (code === 0) resolve(stdout.split("\n").filter(Boolean));
+      else reject(new Error(`ps failed: ${signal ?? `exit code ${code}`}`));
     });
   });
 }

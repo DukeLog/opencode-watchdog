@@ -21,7 +21,7 @@ npm ci
 | `npm run typecheck` | `tsc --noEmit` over the files that opt in, see below |
 | `npm test` | the whole suite, the tests with real shells included |
 | `npm run test:unit` | the tests on fakes only: a few seconds |
-| `npm run test:integration` | the tests with real files, shells and processes (`test/io.test.js`) |
+| `npm run test:integration` | the tests with real files, shells and processes (`test/io.test.js`, `test/processes.test.js`) |
 | `npm run test:coverage` | the whole suite with coverage of `src/`; fails below the thresholds in `package.json` |
 
 Before a pull request: `npm run check` and `npm test`.
@@ -35,8 +35,8 @@ checks. CI installs zsh for that reason.
 
 The tests start processes in groups of their own and kill every one of them when the test ends,
 whatever way it ends. Every wait has a deadline: a guard that misbehaves fails a test with the
-processes of its group in the message, it does not hang the run. The whole file takes about 45
-seconds.
+processes of its group in the message, it does not hang the run. Looking at processes with `ps` has a
+deadline as well (`test/processes.test.js` checks that). The whole file takes about 45 seconds.
 
 ## Type checks
 
