@@ -67,7 +67,7 @@ scope, which is a different project.
 - **Polite.** A report wakes an idle session and waits while the session is busy.
 - **Sleep-aware.** Only time the watchdog actually spent looking counts: a laptop that slept is not a
   silent command.
-- **No package dependencies.** Node 20 or newer, OpenCode V2.
+- **No package dependencies.** Node 20 or newer, OpenCode 2.3 or newer.
 
 ## How it works
 
@@ -83,8 +83,10 @@ server publishes about each subagent's work (steps, tool calls and their results
 fetches a conversation and never sends anything outside the OpenCode server. Reports about a subagent go
 to its parent, never to the subagent itself.
 
-Shell commands need OpenCode 2.3 or newer (tested on 2.3.2). Subagent watching was built and tested on
-OpenCode 2.4.6.
+It needs OpenCode 2.3.0 or newer. Watching a shell command, from the launch to the report that wakes
+the session, was checked on 2.3.0, 2.3.2, 2.4.0 and 2.4.6; subagent watching was built and tested on
+2.4.6. OpenCode 2.0 to 2.2 load the plugin, but it watches no shell command there: those versions do not
+say which process a new command runs in.
 
 ## Everyday use
 
