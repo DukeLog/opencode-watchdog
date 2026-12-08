@@ -66,13 +66,12 @@ That is all: no configuration is needed. From then on, new shell commands and su
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A["Agent starts a command<br/>or a subagent, then idles"] --> W["Watchdog follows its output<br/>and the server's events"]
-    W -->|still moving| W
-    W -->|no progress| R["Report to the agent<br/>(wakes it if idle)"]
-    R --> D["Agent decides: wait,<br/>ask, snooze or stop"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/how-it-works-dark.svg">
+    <img src="docs/how-it-works.svg" width="900" alt="Your agent starts a build, a deploy or a subagent and goes idle. The work hangs. opencode-watchdog follows its output and the server's events, sees that nothing moves, and sends a short report that wakes the agent. The agent decides: keep waiting, ask the subagent, snooze or stop. Nothing is killed or interrupted unless you asked for it.">
+  </picture>
+</p>
 
 The watchdog reads the output files of the shell commands the agent starts and the events the OpenCode
 server publishes about each subagent's work (steps, tool calls and their results, retries). It never
