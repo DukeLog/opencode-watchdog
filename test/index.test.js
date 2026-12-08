@@ -18,7 +18,7 @@ after(() => rmSync(STATE, { recursive: true, force: true }));
 import { follow, sleep } from "../src/stream.js";
 import { sharedState } from "../src/watchdog.js";
 
-function fakeContext({ directory, options = {}, failHook = false, failTool = false } = {}) {
+function fakeContext({ directory, options = {}, failHook = false, failTool = false, failHookDispose = false } = {}) {
   const ctx = {
     options: { tick: "30s", ...options },
     app: { version: "test" },
@@ -40,6 +40,14 @@ function fakeContext({ directory, options = {}, failHook = false, failTool = fal
       async hook(name, run) {
         if (failHook) throw new Error("hooks are not available");
         ctx.hooks.push({ name, run });
+        if (failHookDispose) {
+          return {
+            dispose() {
+              ctx.disposed.push("hook (failed)");
+              throw new Error("the hook cannot be removed");
+            },
+          };
+        }
         return { dispose: async () => void ctx.disposed.push("hook") };
       },
     },
@@ -312,4 +320,106 @@ test("the event stream is reopened when it ends or fails, and dropped on abort",
   controller.abort();
   await done;
   assert.equal(opened, 3, "nothing is reopened after the abort");
+});
+
+test("cleanup can run twice, and a disposer that fails does not keep the others from running", async () => {
+  const ctx = fakeContext({ directory: "/index-6", failHookDispose: true });
+  const cleanup = await plugin.setup(ctx);
+  assert.equal(instancesAt("/index-6").length, 1);
+  await cleanup();
+  assert.deepEqual(ctx.disposed, ["hook (failed)", "tool"], "the tool is removed after the hook failed to be");
+  assert.equal(instancesAt("/index-6").length, 0);
+  assert.equal(ctx.streams[0].signal.aborted, true);
+  await cleanup();
+  assert.deepEqual(ctx.disposed, ["hook (failed)", "tool"], "a second cleanup disposes nothing again");
+  assert.equal(instancesAt("/index-6").length, 0);
+});
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * An event source on fake timers: subscribe() is answered by the next of the given rounds, and the
+ * (fake) time of every subscription is kept. A round is "fail", or a list of events after which the
+ * stream ends.
+ */
+function scriptedSource(rounds) {
+  const opened = [];
+  const ctx = {
+    event: {
+      subscribe() {
+        opened.push(Date.now());
+        const round = rounds[opened.length - 1] ?? "fail";
+        if (round === "fail") throw new Error("connection lost");
+        return (async function* () {
+          yield* round;
+        })();
+      },
+    },
+  };
+  return { ctx, opened };
+}
+
+test("a stream that keeps failing is opened again after 1s, 2s, 4s and so on, never more than 30s apart", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { ctx, opened } = scriptedSource([]);
+  const controller = new AbortController();
+  const errors = [];
+  const done = follow(
+    ctx,
+    ["shell.created"],
+    controller.signal,
+    () => {},
+    (error) => errors.push(error.message),
+  );
+  await settle();
+  const delays = [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000];
+  for (const delay of delays) {
+    const count = opened.length;
+    t.mock.timers.tick(delay - 1);
+    await settle();
+    assert.equal(opened.length, count, `not before ${delay} ms`);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(opened.length, count + 1, `but after ${delay} ms`);
+  }
+  assert.deepEqual(
+    opened.slice(1).map((at, index) => at - opened[index]),
+    delays,
+  );
+  assert.equal(errors.length, opened.length);
+  controller.abort();
+  await done;
+});
+
+test("an event resets the pause to the first one; an abort during a pause ends following at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  // Three failures, then a stream with one event that ends, then failures again.
+  const { ctx, opened } = scriptedSource(["fail", "fail", "fail", [{ type: "shell.created" }]]);
+  const controller = new AbortController();
+  const seen = [];
+  const done = follow(
+    ctx,
+    ["shell.created"],
+    controller.signal,
+    (event) => seen.push(event),
+    () => {},
+  );
+  await settle();
+  for (const delay of [1000, 2000, 4000, 1000, 2000]) {
+    t.mock.timers.tick(delay);
+    await settle();
+  }
+  assert.deepEqual(opened, [0, 1000, 3000, 7000, 8000, 10_000], "after the event: 1s, then 2s again");
+  assert.deepEqual(seen, [{ type: "shell.created" }]);
+
+  // Now it waits 4s; the abort does not wait for that.
+  let ended = false;
+  void done.then(() => (ended = true));
+  controller.abort();
+  await settle();
+  assert.equal(ended, true, "following ends without any time passing");
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0, "and leaves no listener behind");
+  t.mock.timers.runAll();
+  await settle();
+  assert.equal(opened.length, 6, "nothing is opened after the abort");
 });

@@ -2957,3 +2957,94 @@ test("after review 5: a parent or a subagent archived while the report is prepar
     assert.equal(a.sent.length, 1, `${archive}: restored, the stall is reported at the next pass`);
   }
 });
+
+// Every call to the server has this deadline (API_TIMEOUT in watchdog.js).
+const API_TIMEOUT = 10_000;
+
+/**
+ * A pass whose call to the server does not answer, on fake timers: it waits until the deadline and
+ * not a moment longer. Returns the gate that holds the answer back.
+ */
+async function hungPass(t, w, a) {
+  w.getGate = deferred();
+  w.advance(TICK);
+  const asked = w.gets.length;
+  let finished = false;
+  const pass = tick(w.state, w.io, a).then((result) => {
+    finished = true;
+    return result;
+  });
+  await settle();
+  assert.deepEqual(w.gets.slice(asked), ["ses_1"], "the session is asked about");
+  t.mock.timers.tick(API_TIMEOUT - 1);
+  await settle();
+  assert.equal(finished, false, "the pass waits for the answer until the deadline");
+  t.mock.timers.tick(1);
+  assert.equal(await pass, true, "and then ends");
+  assert.equal(w.state.lock, null, "letting go of the lock");
+  const gate = w.getGate;
+  w.getGate = null;
+  return gate;
+}
+
+test("a call to the server that does not answer is given up at its deadline; a late answer changes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const unhandled = [];
+  const onUnhandled = (reason) => void unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+
+  const { w, a } = await started();
+  w.shell("sh_1", { pid: 100 });
+  await w.run(a, 4.5 * MIN);
+  const late = await hungPass(t, w, a);
+  assert.deepEqual(
+    w.logs.filter((entry) => entry.kind === "session-error").map((entry) => entry.error),
+    ["timed out"],
+  );
+  assert.equal(a.sent.length, 0, "nothing goes out without the answer");
+
+  // The answer comes after all: it is not acted on.
+  late.resolve();
+  await settle();
+  assert.equal(a.sent.length, 0);
+
+  // Nothing was counted: the next pass asks again, and the report goes out.
+  await w.run(a, TICK);
+  assert.equal(a.sent.length, 1);
+  // A call that answered leaves no deadline behind: running every timer does not move the clock.
+  const now = Date.now();
+  t.mock.timers.runAll();
+  assert.equal(Date.now(), now, "no timer of an answered call is left");
+
+  // A late failure is no unhandled rejection either. (The next report is due 10 minutes after the first.)
+  await w.run(a, 9.5 * MIN);
+  const failing = await hungPass(t, w, a);
+  w.getFails = true;
+  failing.resolve();
+  await settle();
+  await settle();
+  assert.deepEqual(unhandled, []);
+  assert.equal(w.logs.filter((entry) => entry.kind === "session-error").length, 2);
+});
+
+test("a delivery that fails is logged with its session and stack; the other sessions still get theirs", async () => {
+  const { w, a } = await started();
+  w.session("ses_2");
+  const broken = w.session("ses_3");
+  // Reading the session's times throws: something no part of the delivery expects.
+  Object.defineProperty(broken, "time", {
+    get() {
+      throw new Error("a session that cannot be read");
+    },
+  });
+  for (const [index, sessionID] of ["ses_1", "ses_2", "ses_3"].entries()) {
+    w.shell(`sh_${index + 1}`, { sessionID, pid: 100 + index });
+  }
+  await w.run(a, 5 * MIN);
+  assert.deepEqual(a.sent.map((message) => message.sessionID).sort(), ["ses_1", "ses_2"]);
+  const errors = w.logs.filter((entry) => entry.kind === "deliver-error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].sessionID, "ses_3");
+  assert.match(errors[0].error, /^Error: a session that cannot be read\n\s+at /);
+});

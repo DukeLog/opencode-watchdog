@@ -390,3 +390,31 @@ test("output files: size, identity and a slice of bytes", async () => {
   assert.match(await readFile(join(dir, "logs", "watchdog.log"), "utf8"), /"kind":"test"/);
   createIO({ claims: join(dir, "elsewhere") }).log({ kind: "nowhere" });
 });
+
+test("dropping a claim removes its pid file even when its stop file cannot be removed", async () => {
+  const claim = join(space, randomUUID());
+  await writeFile(`${claim}.pid`, "4242\n");
+  // A directory with something in it is no file that rm() can take away.
+  await mkdir(`${claim}.stop`);
+  await writeFile(join(`${claim}.stop`, "inside"), "");
+  await assert.rejects(io.dropClaim(claim), "the failure is not hidden");
+  assert.equal(existsSync(`${claim}.pid`), false, "the pid file went all the same");
+  assert.equal(await io.readClaim(claim), null);
+  await rm(`${claim}.stop`, { recursive: true });
+});
+
+test("a log file that cannot be written is said once, on the console", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  await writeFile(join(dir, "not-a-directory"), "");
+  const broken = createIO({ claims: join(dir, "elsewhere"), log: join(dir, "not-a-directory", "watchdog.log") });
+  await Promise.all([broken.log({ kind: "one" }), broken.log({ kind: "two" })]);
+  await broken.log({ kind: "three" });
+  assert.equal(warn.mock.callCount(), 1, "one warning, however many entries are lost");
+  assert.match(
+    warn.mock.calls[0].arguments[0],
+    /^\[watchdog\] cannot write the log file .*not-a-directory[\\/]watchdog\.log \(E[A-Z]+\); later failures are not reported$/,
+  );
+  // A log that works says nothing on the console.
+  await createIO({ claims: join(dir, "elsewhere"), log: join(dir, "logs", "other.log") }).log({ kind: "fine" });
+  assert.equal(warn.mock.callCount(), 1);
+});

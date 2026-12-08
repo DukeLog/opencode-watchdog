@@ -1212,8 +1212,15 @@ async function deliver(run) {
     if (owner) batchOf(sessionID, owner);
   }
   for (const [sessionID, batch] of batches) batch.owner = delivererOf(state, sessionID, batch);
-  // Sessions are independent: one that hangs must not hold back the others.
-  await Promise.allSettled([...batches].map(([sessionID, batch]) => deliverSession(run, sessionID, batch)));
+  // Sessions are independent: one that hangs or fails must not hold back the others.
+  const sessions = [...batches];
+  const results = await Promise.allSettled(sessions.map(([sessionID, batch]) => deliverSession(run, sessionID, batch)));
+  for (const [index, result] of results.entries()) {
+    if (result.status !== "rejected") continue;
+    const [sessionID, batch] = sessions[index];
+    const error = String(result.reason?.stack ?? result.reason);
+    (batch.owner.io ?? run.io).log({ kind: "deliver-error", sessionID, error });
+  }
 }
 
 /**

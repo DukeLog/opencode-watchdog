@@ -25,6 +25,8 @@ export function defaultClaims(env = process.env) {
 export function createIO({ log: logFile = "", claims = defaultClaims() } = {}) {
   /** @type {Promise<unknown> | undefined} */
   let logReady;
+  // A log file that cannot be written is said once, on the console: never through the log itself.
+  let logFailed = false;
 
   return {
     platform: process.platform,
@@ -135,13 +137,21 @@ export function createIO({ log: logFile = "", claims = defaultClaims() } = {}) {
       console.warn(text);
     },
 
-    /** @param {Record<string, unknown>} entry */
+    /**
+     * @param {Record<string, unknown>} entry
+     * @returns {Promise<void>} settles when the entry is written or given up; never rejects
+     */
     log(entry) {
-      if (!logFile) return;
+      if (!logFile) return Promise.resolve();
       logReady ??= mkdir(dirname(logFile), { recursive: true }).catch(() => {});
-      void logReady
+      return logReady
         .then(() => appendFile(logFile, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`))
-        .catch(() => {});
+        .catch((error) => {
+          if (logFailed) return;
+          logFailed = true;
+          const code = /** @type {MaybeErrno} */ (error)?.code ?? String(error);
+          console.warn(`[watchdog] cannot write the log file ${logFile} (${code}); later failures are not reported`);
+        });
     },
   };
 }
