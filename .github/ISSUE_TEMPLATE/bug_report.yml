@@ -1,0 +1,123 @@
+name: Bug report
+description: The watchdog reported something wrong, missed a stall, or misbehaved.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove secrets (tokens, passwords, private hosts and paths) from commands, reports and logs before posting.
+        A security problem goes privately, not here: see [SECURITY.md](https://github.com/DukeLog/opencode-watchdog/blob/main/SECURITY.md).
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: >-
+        Steps to make it happen again, and how long you waited. For a missing or late report: was the session that
+        should get it idle or busy, and did OpenCode restart or the machine sleep meanwhile?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: about
+    attributes:
+      label: What is it about?
+      options:
+        - A shell command
+        - A subagent
+        - Installing or loading the plugin
+        - Something else
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: >-
+        `opencode plugin list` shows it. For a local checkout, `git rev-parse HEAD`; if it did not install, the version
+        you asked for.
+      placeholder: 0.3.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is the plugin installed?
+      options:
+        - "npm: @dukelog/opencode-watchdog@latest"
+        - npm, pinned to a version
+        - "GitHub: github:dukelog/opencode-watchdog"
+        - Local path
+        - Other
+
+  - type: input
+    id: opencode-version
+    attributes:
+      label: OpenCode version
+      description: "`opencode --version`"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: macOS 15.5, Ubuntu 24.04, …
+
+  - type: dropdown
+    id: shell
+    attributes:
+      label: Shell OpenCode runs commands in
+      description: Not always your terminal's shell. If unsure, ask the agent to run `ps -p $$ -o comm=; :` and pick what it prints.
+      options:
+        - bash
+        - zsh
+        - sh
+        - dash
+        - ash
+        - fish
+        - PowerShell or cmd
+        - Other
+        - Unknown
+
+  - type: textarea
+    id: options
+    attributes:
+      label: Plugin options
+      description: The plugin's entry in `opencode.json`, with its `options`.
+      render: json
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Launch details
+      description: >-
+        The input and first result of the shell or subagent call, copied from the conversation, with its background and
+        timeout settings and its `# watchdog:` line, if any.
+      render: text
+
+  - type: textarea
+    id: report
+    attributes:
+      label: The [watchdog] report
+      description: As the agent received it, if one arrived.
+      render: text
+
+  - type: textarea
+    id: tool-output
+    attributes:
+      label: Output of the watchdog tool
+      description: >-
+        Optional. Before restarting anything, ask the agent that launched the command or subagent to call `watchdog`
+        with no arguments, and paste its answer.
+      render: text
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Plugin log
+      description: >-
+        Optional. Add `"log": "/absolute/path/watchdog.log"` to the plugin's `options` (`~` is not expanded), restart the
+        OpenCode server, and make it happen again with a new command or subagent. Paste the lines around the problem and
+        any `[watchdog]` warnings from the server's output.
+      render: text
