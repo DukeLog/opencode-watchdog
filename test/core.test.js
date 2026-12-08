@@ -1040,7 +1040,6 @@ function child(options = {}, extra = {}) {
       agent: "dev-cycle-executor",
       title: "cf-500: исполнитель",
       parentDir: "/p",
-      childDir: "/p",
       phase: "idle",
       ...extra,
     },

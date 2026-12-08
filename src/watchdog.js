@@ -597,8 +597,6 @@ function onSessionCreated(state, io, inst, data, event) {
     parentID: data.parentID,
     agent: data.agent,
     title: data.title,
-    childDir: at?.directory ?? null,
-    childWorkspace: at ? (at.workspaceID ?? null) : undefined,
     ...parentWhere(state, data.parentID),
     phase: "idle",
   });
@@ -674,11 +672,6 @@ function locateParents({ state, io, inst }) {
 function onMoved(state, data, created) {
   const at = data.location;
   if (typeof data.sessionID !== "string" || typeof at?.directory !== "string") return;
-  const moved = state.children.get(data.sessionID);
-  if (moved) {
-    moved.childDir = at.directory;
-    moved.childWorkspace = at.workspaceID ?? null;
-  }
   // The owner follows the parent; a child that moves stays with it.
   noteWhere(state, data.sessionID, at, created);
 }
@@ -767,16 +760,11 @@ async function discover(state, io, inst, sessionID, lookup) {
   const { session } = verdict;
   let child = state.children.get(sessionID);
   if (!child) {
-    // The API leaves out the workspace of a session; the location of its events has it.
-    const at = lookup.events.find((event) => typeof event.location?.directory === "string")?.location;
-    const childDir = session.location?.directory ?? at?.directory ?? null;
     child = addChild(state, io, {
       id: sessionID,
       parentID: session.parentID,
       agent: session.agent,
       title: session.title,
-      childDir,
-      childWorkspace: at && at.directory === childDir ? (at.workspaceID ?? null) : undefined,
       ...parentWhere(state, session.parentID),
       phase: lookup.phase,
     });

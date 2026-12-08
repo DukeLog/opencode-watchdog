@@ -2205,7 +2205,7 @@ test("subagent: the instance of the parent's location owns it, wherever the suba
   w.turn("ses_c");
   const child = w.state.children.get("ses_c");
   w.event("session.moved", { sessionID: "ses_c", location: { directory: "/b" }, projectID: "p" });
-  assert.deepEqual([child.childDir, ownerOfChild(w.state, child)], ["/b", a]);
+  assert.deepEqual([w.state.whereabouts.get("ses_c")?.dir, ownerOfChild(w.state, child)], ["/b", a]);
   await w.run(a, 15 * MIN);
   assert.deepEqual([a.sent.length, b.sent.length], [1, 0]);
 

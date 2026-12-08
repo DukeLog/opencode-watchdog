@@ -1071,10 +1071,8 @@ export function createChild(raw, settings = CHILD_SETTING_DEFAULTS) {
     parentID: raw.parentID,
     agent: raw.agent ?? "",
     title: raw.title ?? "",
-    // Where the child is now, and where its parent is: the instance of the parent's location owns
-    // the record. parentWorkspace undefined: not known, any workspace of that directory will do.
-    childDir: raw.childDir ?? null,
-    childWorkspace: raw.childWorkspace, // undefined: not known
+    // Where its parent is: the instance of the parent's location owns the record. parentWorkspace
+    // undefined: not known, any workspace of that directory will do.
     parentDir: raw.parentDir ?? null,
     parentWorkspace: raw.parentWorkspace,
     settings: { ...settings },
