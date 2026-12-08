@@ -15,7 +15,9 @@ import { createIO, defaultClaims } from "../src/io.js";
 
 const posix = process.platform !== "win32";
 // Every shell a command can get a guard in, as far as it is installed here.
-const SHELLS = ["/bin/sh", "/bin/bash", "/bin/zsh", "/usr/bin/zsh", "/bin/dash", "/bin/ash"].filter((path) => existsSync(path));
+const SHELLS = ["/bin/sh", "/bin/bash", "/bin/zsh", "/usr/bin/zsh", "/bin/dash", "/bin/ash"].filter((path) =>
+  existsSync(path),
+);
 const FAST = { poll: 1, grace: 1 };
 
 let dir;
@@ -81,10 +83,17 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** The processes of some groups, as text, for messages of failed checks. */
 function snapshot(...pgids) {
   return new Promise((resolve) => {
-    execFile("ps", ["-A", "-o", "pid=,ppid=,pgid=,args="], { env: { ...process.env, LC_ALL: "C" } }, (error, stdout) => {
-      const lines = String(stdout).split("\n").filter((line) => pgids.includes(Number(line.trim().split(/\s+/)[2])));
-      resolve(`winner ${pgids[0]}, loser ${pgids[1]}\n${lines.map((line) => line.slice(0, 150)).join("\n")}`);
-    });
+    execFile(
+      "ps",
+      ["-A", "-o", "pid=,ppid=,pgid=,args="],
+      { env: { ...process.env, LC_ALL: "C" } },
+      (error, stdout) => {
+        const lines = String(stdout)
+          .split("\n")
+          .filter((line) => pgids.includes(Number(line.trim().split(/\s+/)[2])));
+        resolve(`winner ${pgids[0]}, loser ${pgids[1]}\n${lines.map((line) => line.slice(0, 150)).join("\n")}`);
+      },
+    );
   });
 }
 
@@ -122,10 +131,10 @@ test("a command with a live guard behaves like the same command without one", { 
     "cat <<EOF\nhello", // a heredoc that runs to the end of the script
     "echo one \\", // a line continuation at the end
     "trap 'echo bye' EXIT\necho hi\n(exit 6)",
-    "echo \"$#:$0\" | wc -c",
+    'echo "$#:$0" | wc -c',
     // The guard is not a job of the command: nothing to wait for, nothing listed, no last background pid.
     "sleep 0.2 & wait; echo waited",
-    "wait; jobs; echo \"[${!:-none}]\"",
+    'wait; jobs; echo "[${!:-none}]"',
     "set -eu; echo strict; false; echo unreachable",
     "exec sh -c 'echo replaced; exit 9'",
     // The claim is for the guard alone: the command does not find it in its environment.
@@ -139,115 +148,149 @@ test("a command with a live guard behaves like the same command without one", { 
         const [plain, tagged] = await Promise.all([run(shell, script), run(shell, job.command, job.env)]);
         assert.deepEqual(tagged, plain, script);
         assert.ok(Date.now() - started < 4000, `the guard does not hold the command up: ${script}`);
-        assert.ok(await until(() => existsSync(`${job.claim}.pid`), 3000), `a guard was really running beside: ${script}`);
+        assert.ok(
+          await until(() => existsSync(`${job.claim}.pid`), 3000),
+          `a guard was really running beside: ${script}`,
+        );
       }
     });
   }
 });
 
-test("the guard makes its claim for its shell, stops its own process group when told, and nothing else", { skip: !posix }, async (t) => {
-  for (const shell of SHELLS) {
-    await t.test(shell, async () => {
-      // A child that ignores SIGTERM, and a last command the shell replaces itself with. Once as it
-      // is, once below comment lines: there the guard is not the first thing in the text.
-      for (const head of ["", "# nightly build\n# watchdog: kill-runtime=1h\n"]) {
-        const job = guarded(`${head}(trap '' TERM; sleep 60) &\nsleep 60`);
-        assert.equal(job.command.startsWith(head), true);
-        const main = start(shell, job.command, job.env);
-        const bystander = start(shell, "sleep 60");
+test(
+  "the guard makes its claim for its shell, stops its own process group when told, and nothing else",
+  { skip: !posix },
+  async (t) => {
+    for (const shell of SHELLS) {
+      await t.test(shell, async () => {
+        // A child that ignores SIGTERM, and a last command the shell replaces itself with. Once as it
+        // is, once below comment lines: there the guard is not the first thing in the text.
+        for (const head of ["", "# nightly build\n# watchdog: kill-runtime=1h\n"]) {
+          const job = guarded(`${head}(trap '' TERM; sleep 60) &\nsleep 60`);
+          assert.equal(job.command.startsWith(head), true);
+          const main = start(shell, job.command, job.env);
+          const bystander = start(shell, "sleep 60");
+          try {
+            assert.ok(
+              await until(async () => (await io.readClaim(job.claim)) === String(main.pid)),
+              `claim: ${await io.readClaim(job.claim)}`,
+            );
+            assert.ok((await group(main.pid)).length >= 3, "the command, its child and the guard share one group");
+            assert.equal(io.alive(main.pid), true);
+
+            await io.requestStop(job.claim);
+            const end = await main.exited;
+            assert.ok(end.signal === "SIGTERM" || end.code === 143, `the command got SIGTERM: ${JSON.stringify(end)}`);
+            assert.ok(
+              await until(async () => (await group(main.pid)).length === 0),
+              "SIGKILL took the child that ignored SIGTERM, and the guard itself",
+            );
+            assert.equal(io.alive(main.pid), false);
+            assert.equal(io.alive(bystander.pid), true, "another command is not touched");
+          } finally {
+            killGroups(main.pid, bystander.pid);
+          }
+        }
+      });
+    }
+  },
+);
+
+test(
+  "the text of a command can be copied anywhere: without the launch's environment it starts no guard",
+  { skip: !posix },
+  async (t) => {
+    for (const shell of SHELLS) {
+      await t.test(shell, async () => {
+        const job = guarded("sleep 60");
+        const first = start(shell, job.command, job.env);
+        assert.ok(await until(async () => (await io.readClaim(job.claim)) === String(first.pid)));
+        // The very same text again, id and all: as a command of its own, inside another command, and
+        // even with the environment of the first launch handed over on purpose.
+        const copy = start(shell, job.command);
+        const nested = start(shell, `sleep 60 &\n${shell} -c '${job.command.replace(/'/g, `'\\''`)}'`);
+        const replay = start(shell, job.command, job.env);
         try {
-          assert.ok(await until(async () => (await io.readClaim(job.claim)) === String(main.pid)), `claim: ${await io.readClaim(job.claim)}`);
-          assert.ok((await group(main.pid)).length >= 3, "the command, its child and the guard share one group");
-          assert.equal(io.alive(main.pid), true);
+          await pause(1500);
+          assert.equal(await io.readClaim(job.claim), String(first.pid), "the claim stays with the first");
 
           await io.requestStop(job.claim);
-          const end = await main.exited;
-          assert.ok(end.signal === "SIGTERM" || end.code === 143, `the command got SIGTERM: ${JSON.stringify(end)}`);
-          assert.ok(await until(async () => (await group(main.pid)).length === 0), "SIGKILL took the child that ignored SIGTERM, and the guard itself");
-          assert.equal(io.alive(main.pid), false);
-          assert.equal(io.alive(bystander.pid), true, "another command is not touched");
+          await first.exited;
+          await pause(2500);
+          assert.equal(io.alive(copy.pid), true, "the copy is not stopped");
+          assert.equal(io.alive(nested.pid), true, "nor is the command that ran the text in a nested shell");
+          assert.equal(io.alive(replay.pid), true, "nor one that was given the same claim: it can be made once");
         } finally {
-          killGroups(main.pid, bystander.pid);
+          killGroups(first.pid, copy.pid, nested.pid, replay.pid);
         }
-      }
-    });
-  }
-});
-
-test("the text of a command can be copied anywhere: without the launch's environment it starts no guard", { skip: !posix }, async (t) => {
-  for (const shell of SHELLS) {
-    await t.test(shell, async () => {
-      const job = guarded("sleep 60");
-      const first = start(shell, job.command, job.env);
-      assert.ok(await until(async () => (await io.readClaim(job.claim)) === String(first.pid)));
-      // The very same text again, id and all: as a command of its own, inside another command, and
-      // even with the environment of the first launch handed over on purpose.
-      const copy = start(shell, job.command);
-      const nested = start(shell, `sleep 60 &\n${shell} -c '${job.command.replace(/'/g, `'\\''`)}'`);
-      const replay = start(shell, job.command, job.env);
-      try {
-        await pause(1500);
-        assert.equal(await io.readClaim(job.claim), String(first.pid), "the claim stays with the first");
-
-        await io.requestStop(job.claim);
-        await first.exited;
-        await pause(2500);
-        assert.equal(io.alive(copy.pid), true, "the copy is not stopped");
-        assert.equal(io.alive(nested.pid), true, "nor is the command that ran the text in a nested shell");
-        assert.equal(io.alive(replay.pid), true, "nor one that was given the same claim: it can be made once");
-      } finally {
-        killGroups(first.pid, copy.pid, nested.pid, replay.pid);
-      }
-    });
-  }
-});
-
-test("two launches with one claim, started at the same moment, many times: one guard, never two", { skip: !posix }, async () => {
-  // What a claim made with `mkdir` got wrong where mkdir is not atomic (uutils): both got in.
-  const shell = "/bin/sh";
-  const rounds = Array.from({ length: 24 }, () => guarded("sleep 20"));
-  const pairs = rounds.map((job) => [start(shell, job.command, job.env), start(shell, job.command, job.env)]);
-  try {
-    for (const job of rounds) assert.ok(await until(async () => (await io.readClaim(job.claim)) !== null), "somebody made the claim");
-    await pause(1200);
-    await Promise.all(rounds.map((job) => io.requestStop(job.claim)));
-    await pause(3500);
-    const alive = pairs.map((pair) => pair.filter((job) => io.alive(job.pid)).length);
-    assert.deepEqual(alive, pairs.map(() => 1), "of every pair exactly one is stopped");
-    for (const [index, job] of rounds.entries()) {
-      const owner = Number(await io.readClaim(job.claim));
-      const stopped = pairs[index].find((launch) => !io.alive(launch.pid));
-      assert.equal(owner, stopped.pid, "and it is the one whose pid is in the claim");
+      });
     }
-  } finally {
-    killGroups(...pairs.flat().map((job) => job.pid));
-  }
-});
+  },
+);
 
-test("no guard where it could not be sure of its group: a shell that leads none, or job control", { skip: !posix }, async (t) => {
-  for (const shell of SHELLS) {
-    await t.test(shell, async () => {
-      // Not detached: the shell stays in the group of this test process, which a guard must never stop.
-      const job = guarded("sleep 3");
-      const inside = start(shell, job.command, job.env, false);
-      await pause(1500);
-      assert.equal(await io.readClaim(job.claim), null, "nothing was claimed");
-      await assert.rejects(io.requestStop(job.claim), { code: "ENOENT" }, "so nothing can be told to stop");
-      assert.deepEqual(await inside.exited, { code: 0, signal: null }, "the command runs to its end");
+test(
+  "two launches with one claim, started at the same moment, many times: one guard, never two",
+  { skip: !posix },
+  async () => {
+    // What a claim made with `mkdir` got wrong where mkdir is not atomic (uutils): both got in.
+    const shell = "/bin/sh";
+    const rounds = Array.from({ length: 24 }, () => guarded("sleep 20"));
+    const pairs = rounds.map((job) => [start(shell, job.command, job.env), start(shell, job.command, job.env)]);
+    try {
+      for (const job of rounds)
+        assert.ok(await until(async () => (await io.readClaim(job.claim)) !== null), "somebody made the claim");
+      await pause(1200);
+      await Promise.all(rounds.map((job) => io.requestStop(job.claim)));
+      await pause(3500);
+      const alive = pairs.map((pair) => pair.filter((job) => io.alive(job.pid)).length);
+      assert.deepEqual(
+        alive,
+        pairs.map(() => 1),
+        "of every pair exactly one is stopped",
+      );
+      for (const [index, job] of rounds.entries()) {
+        const owner = Number(await io.readClaim(job.claim));
+        const stopped = pairs[index].find((launch) => !io.alive(launch.pid));
+        assert.equal(owner, stopped.pid, "and it is the one whose pid is in the claim");
+      }
+    } finally {
+      killGroups(...pairs.flat().map((job) => job.pid));
+    }
+  },
+);
 
-      // Job control puts every background job into a group of its own: the guard would not be in the
-      // command's group, and gives up.
-      const monitored = guarded("set -m 2>/dev/null; sleep 3");
-      const withJobs = start(shell, `set -m 2>/dev/null\n${monitored.command.split("\n").slice(1).join("\n")}`, monitored.env);
-      await pause(1500);
-      const claimed = await io.readClaim(monitored.claim);
-      const groupOfGuard = claimed === null ? [] : await group(withJobs.pid);
-      // Either no claim at all, or (a shell without job control) a guard that really is in the group.
-      assert.ok(claimed === null || groupOfGuard.length >= 2, `claim ${claimed}, group ${groupOfGuard}`);
-      await withJobs.exited;
-    });
-  }
-});
+test(
+  "no guard where it could not be sure of its group: a shell that leads none, or job control",
+  { skip: !posix },
+  async (t) => {
+    for (const shell of SHELLS) {
+      await t.test(shell, async () => {
+        // Not detached: the shell stays in the group of this test process, which a guard must never stop.
+        const job = guarded("sleep 3");
+        const inside = start(shell, job.command, job.env, false);
+        await pause(1500);
+        assert.equal(await io.readClaim(job.claim), null, "nothing was claimed");
+        await assert.rejects(io.requestStop(job.claim), { code: "ENOENT" }, "so nothing can be told to stop");
+        assert.deepEqual(await inside.exited, { code: 0, signal: null }, "the command runs to its end");
+
+        // Job control puts every background job into a group of its own: the guard would not be in the
+        // command's group, and gives up.
+        const monitored = guarded("set -m 2>/dev/null; sleep 3");
+        const withJobs = start(
+          shell,
+          `set -m 2>/dev/null\n${monitored.command.split("\n").slice(1).join("\n")}`,
+          monitored.env,
+        );
+        await pause(1500);
+        const claimed = await io.readClaim(monitored.claim);
+        const groupOfGuard = claimed === null ? [] : await group(withJobs.pid);
+        // Either no claim at all, or (a shell without job control) a guard that really is in the group.
+        assert.ok(claimed === null || groupOfGuard.length >= 2, `claim ${claimed}, group ${groupOfGuard}`);
+        await withJobs.exited;
+      });
+    }
+  },
+);
 
 test("the guard does not depend on the user's shell setup: aliases, functions, PATH", { skip: !posix }, async (t) => {
   // Startup files that redefine everything the guard line could be thought to use.
@@ -257,7 +300,7 @@ test("the guard does not depend on the user's shell setup: aliases, functions, P
     "alias sh='echo not-a-shell'",
     "alias unset='true'",
     "alias kill='true'",
-    "mkdir() { command mkdir -p \"$@\"; }",
+    'mkdir() { command mkdir -p "$@"; }',
     "sleep() { return 1; }",
     "kill() { return 0; }",
     "ps() { echo 1; }",
@@ -268,7 +311,12 @@ test("the guard does not depend on the user's shell setup: aliases, functions, P
   for (const tool of ["mkdir", "sleep", "ps", "tr"]) {
     await writeFile(join(home, "bin", tool), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   }
-  const hostile = { ZDOTDIR: home, BASH_ENV: join(home, "bash_env"), ENV: join(home, "bash_env"), PATH: `${join(home, "bin")}:${process.env.PATH}` };
+  const hostile = {
+    ZDOTDIR: home,
+    BASH_ENV: join(home, "bash_env"),
+    ENV: join(home, "bash_env"),
+    PATH: `${join(home, "bin")}:${process.env.PATH}`,
+  };
 
   for (const shell of SHELLS) {
     await t.test(shell, async () => {
@@ -281,13 +329,24 @@ test("the guard does not depend on the user's shell setup: aliases, functions, P
         const owner = Number(await io.readClaim(job.claim));
         assert.ok(owner === first.pid || owner === replay.pid);
         const [winner, loser] = owner === first.pid ? [first, replay] : [replay, first];
-        assert.equal(io.alive(loser.pid), true, `the other launch runs on without a guard: ${JSON.stringify(await ended(loser))}`);
+        assert.equal(
+          io.alive(loser.pid),
+          true,
+          `the other launch runs on without a guard: ${JSON.stringify(await ended(loser))}`,
+        );
         const before = await snapshot(winner.pid, loser.pid);
         await io.requestStop(job.claim);
         await winner.exited;
-        assert.ok(await until(async () => (await group(winner.pid)).length === 0), "the group of the claim's owner is stopped");
+        assert.ok(
+          await until(async () => (await group(winner.pid)).length === 0),
+          "the group of the claim's owner is stopped",
+        );
         await pause(1500);
-        assert.equal(io.alive(loser.pid), true, `the claim was made once, whatever mkdir is said to be: ${JSON.stringify(await ended(loser))}\n${before}`);
+        assert.equal(
+          io.alive(loser.pid),
+          true,
+          `the claim was made once, whatever mkdir is said to be: ${JSON.stringify(await ended(loser))}\n${before}`,
+        );
       } finally {
         killGroups(first.pid, replay.pid);
       }

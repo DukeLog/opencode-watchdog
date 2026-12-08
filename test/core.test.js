@@ -64,7 +64,17 @@ const TAG = "0a1b2c3d-1111-2222-3333-444455556666";
 /** A watched command; with a tag it also has its guard, as after the first pass. */
 function record(settings = {}, extra = {}) {
   const rec = createRecord(
-    { id: "sh_1", sessionID: "ses_1", pid: 4242, file: "/out", command: "./job.sh", dir: "/p", workspace: null, startedWall: 1_000_000, ...extra },
+    {
+      id: "sh_1",
+      sessionID: "ses_1",
+      pid: 4242,
+      file: "/out",
+      command: "./job.sh",
+      dir: "/p",
+      workspace: null,
+      startedWall: 1_000_000,
+      ...extra,
+    },
     { ...SETTING_DEFAULTS, ...settings },
   );
   if (rec.tag) rec.bound = true;
@@ -103,23 +113,42 @@ test("duration formatting", () => {
 test("directive is read from the comment lines the command opens with, and nowhere else", () => {
   const directive = parseDirective("# watchdog: report=5m silence=off\n./train.sh", "/bin/zsh");
   assert.equal(directive.found, true);
-  assert.deepEqual(directive.pairs, [["report", "5m"], ["silence", "off"]]);
+  assert.deepEqual(directive.pairs, [
+    ["report", "5m"],
+    ["silence", "off"],
+  ]);
 
   // The first line is free for a name of the job: that line is what lists of commands show.
   const named = parseDirective("# train the ranking model\n# watchdog: report=5m silence=off\n./train.sh", "/bin/zsh");
   assert.equal(named.found, true);
-  assert.deepEqual(named.pairs, [["report", "5m"], ["silence", "off"]]);
-  assert.deepEqual(parseDirective("#!/bin/sh\n# nightly\n  # watchdog: silence=30m\n# more\n./x", "/bin/sh").pairs, [["silence", "30m"]]);
-  assert.deepEqual(parseDirective("# nightly\r\n# watchdog: silence=30m\r\n./x", "/bin/sh").pairs, [["silence", "30m"]]);
+  assert.deepEqual(named.pairs, [
+    ["report", "5m"],
+    ["silence", "off"],
+  ]);
+  assert.deepEqual(parseDirective("#!/bin/sh\n# nightly\n  # watchdog: silence=30m\n# more\n./x", "/bin/sh").pairs, [
+    ["silence", "30m"],
+  ]);
+  assert.deepEqual(parseDirective("# nightly\r\n# watchdog: silence=30m\r\n./x", "/bin/sh").pairs, [
+    ["silence", "30m"],
+  ]);
   assert.equal(parseDirective("# watchdog: off", "/bin/sh").off, true, "a command that is nothing but the line");
   assert.equal(parseDirective("# nightly\n# watchdog: off\n./x", "/bin/sh").off, true);
 
   // Two such lines are one set of settings; the same key twice is an error, as it is on one line.
   const two = parseDirective("# watchdog: report=5m\n# nightly\n# watchdog: silence=off\n./x", "/bin/sh");
-  assert.deepEqual(two.pairs, [["report", "5m"], ["silence", "off"]]);
-  const twice = resolveSettings(SETTING_DEFAULTS, parseDirective("# watchdog: kill-runtime=1h\n# watchdog: kill-runtime=2h\n./x", "/bin/sh"));
+  assert.deepEqual(two.pairs, [
+    ["report", "5m"],
+    ["silence", "off"],
+  ]);
+  const twice = resolveSettings(
+    SETTING_DEFAULTS,
+    parseDirective("# watchdog: kill-runtime=1h\n# watchdog: kill-runtime=2h\n./x", "/bin/sh"),
+  );
   assert.equal(twice.settings.killRuntime, 0);
-  assert.deepEqual(twice.notes, ["kill-runtime is given more than once", "automatic kill is off for this command, because its settings were not understood completely"]);
+  assert.deepEqual(twice.notes, [
+    "kill-runtime is given more than once",
+    "automatic kill is off for this command, because its settings were not understood completely",
+  ]);
 
   // Nothing below the head is read: not after a command, an empty line, or inside quotes and heredocs.
   assert.equal(parseDirective("./train.sh # watchdog: kill-runtime=1s", "/bin/zsh").found, false);
@@ -137,7 +166,12 @@ test("directive is read from the comment lines the command opens with, and nowhe
 
 test("directive is applied only for shells where # starts a comment", () => {
   const command = "# watchdog: report=5m\n./x";
-  for (const shell of ["/bin/sh", "/bin/bash", "/opt/homebrew/bin/fish", "C:\\Program Files\\PowerShell\\7\\pwsh.exe"]) {
+  for (const shell of [
+    "/bin/sh",
+    "/bin/bash",
+    "/opt/homebrew/bin/fish",
+    "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  ]) {
     assert.equal(parseDirective(command, shell).found, true, shell);
   }
   for (const shell of ["C:\\Windows\\System32\\cmd.exe", "/usr/bin/python3", "", undefined]) {
@@ -148,8 +182,19 @@ test("directive is applied only for shells where # starts a comment", () => {
 test("directive: off, separators and unreadable tokens", () => {
   assert.equal(parseDirective("# watchdog: off\nnpm run dev", "zsh").off, true);
   const directive = parseDirective("#watchdog: report=5m, Kill-Silence=30m nonsense loop= =5m", "bash");
-  assert.deepEqual(directive.pairs, [["report", "5m"], ["Kill-Silence", "30m"], ["loop", ""]], "a setting without a value is kept to be rejected by name");
-  assert.deepEqual(directive.errors.map((error) => error.text), ['could not read "nonsense" (expected name=value)', 'could not read "=5m" (expected name=value)']);
+  assert.deepEqual(
+    directive.pairs,
+    [
+      ["report", "5m"],
+      ["Kill-Silence", "30m"],
+      ["loop", ""],
+    ],
+    "a setting without a value is kept to be rejected by name",
+  );
+  assert.deepEqual(
+    directive.errors.map((error) => error.text),
+    ['could not read "nonsense" (expected name=value)', 'could not read "=5m" (expected name=value)'],
+  );
 });
 
 test("automatic kill needs settings that were understood completely", () => {
@@ -161,8 +206,17 @@ test("automatic kill needs settings that were understood completely", () => {
   assert.deepEqual(limits("report=5m"), [2 * 60 * MIN, 30 * MIN], "a clean directive leaves the defaults armed");
   assert.deepEqual(limits("kill-runtime=off"), [0, 30 * MIN], "the plain way to switch one off");
   assert.deepEqual(limits("kill-runtime=1h kill-silence=5m"), [60 * MIN, 5 * MIN]);
-  const good = resolveSettings(defaults, parseDirective("# watchdog: report=5m kill_silence=20m LOOP=shape\n./job.sh", "sh"));
-  assert.deepEqual(good.settings, { silence: 5 * MIN, loop: "shape", report: 5 * MIN, killSilence: 20 * MIN, killRuntime: 2 * 60 * MIN });
+  const good = resolveSettings(
+    defaults,
+    parseDirective("# watchdog: report=5m kill_silence=20m LOOP=shape\n./job.sh", "sh"),
+  );
+  assert.deepEqual(good.settings, {
+    silence: 5 * MIN,
+    loop: "shape",
+    report: 5 * MIN,
+    killSilence: 20 * MIN,
+    killRuntime: 2 * 60 * MIN,
+  });
   assert.deepEqual(good.notes, []);
   const bad = resolveSettings(defaults, parseDirective("# watchdog: silence=nope report=2m\n./job.sh", "sh"));
   assert.equal(bad.settings.silence, SETTING_DEFAULTS.silence, "a rejected value leaves the default of that setting");
@@ -207,9 +261,16 @@ test("automatic kill needs settings that were understood completely", () => {
   assert.deepEqual(armed({ killRuntime: "1h", "kill-sillence": "5m" }), [0, 0]);
   assert.deepEqual(armed({ killRuntime: "1h", "kil-silence": "5m" }), [0, 0]);
   assert.deepEqual(armed({ killRuntime: "1h", tick: "never" }), [0, 0], "any option that was not understood");
-  assert.match(parseOptions({ killRuntime: "off", "kill-runtime": "1s" }).errors.join("; "), /kill-runtime is given more than once/);
+  assert.match(
+    parseOptions({ killRuntime: "off", "kill-runtime": "1s" }).errors.join("; "),
+    /kill-runtime is given more than once/,
+  );
   // Options arrive as parsed JSON, where "__proto__" is an ordinary key.
-  for (const json of ['{"killRuntime":"1s","__proto__":"off"}', '{"killRuntime":"1s","constructor":"off"}', '{"killRuntime":"1s","toString":1}']) {
+  for (const json of [
+    '{"killRuntime":"1s","__proto__":"off"}',
+    '{"killRuntime":"1s","constructor":"off"}',
+    '{"killRuntime":"1s","toString":1}',
+  ]) {
     const parsed = parseOptions(JSON.parse(json));
     assert.deepEqual([parsed.settings.killRuntime, parsed.settings.killSilence], [0, 0], json);
     assert.match(parsed.errors.join("; "), /unknown option/, json);
@@ -220,7 +281,15 @@ test("automatic kill needs settings that were understood completely", () => {
 });
 
 test("plugin options", () => {
-  const parsed = parseOptions({ silence: "2m", loop: "shape", tick: "10s", maxReports: 2, ignore: ["^npm run dev", "("], bogus: 1, backoff: 0 });
+  const parsed = parseOptions({
+    silence: "2m",
+    loop: "shape",
+    tick: "10s",
+    maxReports: 2,
+    ignore: ["^npm run dev", "("],
+    bogus: 1,
+    backoff: 0,
+  });
   assert.equal(parsed.settings.silence, 2 * MIN);
   assert.equal(parsed.settings.loop, "shape");
   assert.equal(parsed.options.tick, 10_000);
@@ -235,7 +304,10 @@ test("plugin options", () => {
 test("output lines: ANSI, carriage returns, shapes", () => {
   assert.deepEqual(splitLines("a\r\n\x1b[32mb\x1b[0m\n\n10%\r20%\rdone\n"), ["a", "b", "10%", "20%", "done"]);
   assert.equal(shapeOf("[12:00:05] attempt 17 of 30 failed"), shapeOf("[12:00:10] attempt 18 of 30 failed"));
-  assert.equal(shapeOf("job 3f9a1c2e-0000-4000-8000-123456789abc done"), shapeOf("job 11111111-2222-4333-8444-555555555555 done"));
+  assert.equal(
+    shapeOf("job 3f9a1c2e-0000-4000-8000-123456789abc done"),
+    shapeOf("job 11111111-2222-4333-8444-555555555555 done"),
+  );
   assert.notEqual(shapeOf("upload ok"), shapeOf("upload failed"));
 });
 
@@ -317,7 +389,10 @@ test("loop=exact does not flag a counter, loop=shape does, loop=off never looks 
   assert.equal(assess(off).state, "active");
   const decision = decide(shape);
   assert.equal(decision.view.state, "repeating");
-  assert.match(reportBlock({ rec: shape, decision, outcome: commit(shape, decision), tail: [] }), /repeat earlier ones except for numbers/);
+  assert.match(
+    reportBlock({ rec: shape, decision, outcome: commit(shape, decision), tail: [] }),
+    /repeat earlier ones except for numbers/,
+  );
 });
 
 test("silence=off disables every stall detector, periodic reports still run", () => {
@@ -487,12 +562,20 @@ test("changing settings does not restart the report counters", () => {
 
 test("tag: wanted only when a kill limit is armed and the shell can carry it", () => {
   const defaults = { ...SETTING_DEFAULTS };
-  assert.equal(wantsTag("./job.sh", "/bin/zsh", defaults, "darwin"), false, "commands without kill limits stay untouched");
+  assert.equal(
+    wantsTag("./job.sh", "/bin/zsh", defaults, "darwin"),
+    false,
+    "commands without kill limits stay untouched",
+  );
   assert.equal(wantsTag("# watchdog: report=5m\n./job.sh", "/bin/zsh", defaults, "darwin"), false);
   assert.equal(wantsTag("# watchdog: kill-runtime=2h\n./job.sh", "/bin/zsh", defaults, "darwin"), true);
   assert.equal(wantsTag("# watchdog: kill-runtime=2h\n./job.sh", "/bin/zsh", defaults, "win32"), false);
   assert.equal(wantsTag("# watchdog: kill-runtime=2h\n./job.sh", "cmd.exe", defaults, "linux"), false);
-  assert.equal(wantsTag("# watchdog: kill-runtime=2h\n./job.ps1", "/usr/bin/pwsh", defaults, "linux"), false, "cannot run the guard line");
+  assert.equal(
+    wantsTag("# watchdog: kill-runtime=2h\n./job.ps1", "/usr/bin/pwsh", defaults, "linux"),
+    false,
+    "cannot run the guard line",
+  );
   for (const shell of ["/bin/sh", "/bin/bash", "/usr/bin/zsh", "/bin/dash", "/bin/ash"]) {
     assert.equal(wantsTag("# watchdog: kill-runtime=2h\n./job.sh", shell, defaults, "linux"), true, shell);
   }
@@ -500,9 +583,20 @@ test("tag: wanted only when a kill limit is armed and the shell can carry it", (
     assert.equal(wantsTag("# watchdog: kill-runtime=2h\n./job.sh", shell, defaults, "linux"), false, shell);
   }
   assert.equal(wantsTag("# watchdog: off kill-runtime=2h\n./job.sh", "/bin/zsh", defaults, "linux"), false);
-  assert.equal(wantsTag("./job.sh", "/bin/bash", { ...defaults, killSilence: 30 * MIN }, "linux"), true, "limit from options");
-  assert.equal(wantsTag("# watchdog: kill-silence=off\n./job.sh", "/bin/bash", { ...defaults, killSilence: 30 * MIN }, "linux"), false);
-  assert.equal(wantsTag("# watchdog: kill-runtime=2h reprot=5m\n./job.sh", "/bin/zsh", defaults, "linux"), false, "a directive with an error arms nothing");
+  assert.equal(
+    wantsTag("./job.sh", "/bin/bash", { ...defaults, killSilence: 30 * MIN }, "linux"),
+    true,
+    "limit from options",
+  );
+  assert.equal(
+    wantsTag("# watchdog: kill-silence=off\n./job.sh", "/bin/bash", { ...defaults, killSilence: 30 * MIN }, "linux"),
+    false,
+  );
+  assert.equal(
+    wantsTag("# watchdog: kill-runtime=2h reprot=5m\n./job.sh", "/bin/zsh", defaults, "linux"),
+    false,
+    "a directive with an error arms nothing",
+  );
 });
 
 test("tag: two lines below the comment lines the command opens with, both removed again", () => {
@@ -516,23 +610,66 @@ test("tag: two lines below the comment lines the command opens with, both remove
 
   // The first line of the command stays the one its author wrote, whatever the head looks like.
   const named = "# nightly build\n# watchdog: kill-runtime=2h\n# see the runbook\ncd /srv && ./job.sh\n# done\n";
-  assert.deepEqual(addTag(named, TAG).split("\n"), ["# nightly build", "# watchdog: kill-runtime=2h", "# see the runbook", `# opencode-watchdog:${TAG}`, guardLine(), "cd /srv && ./job.sh", "# done", ""]);
+  assert.deepEqual(addTag(named, TAG).split("\n"), [
+    "# nightly build",
+    "# watchdog: kill-runtime=2h",
+    "# see the runbook",
+    `# opencode-watchdog:${TAG}`,
+    guardLine(),
+    "cd /srv && ./job.sh",
+    "# done",
+    "",
+  ]);
   // Without a head the two lines come first: there is nothing they could go below.
   assert.deepEqual(addTag("./job.sh", TAG).split("\n"), [`# opencode-watchdog:${TAG}`, guardLine(), "./job.sh"]);
-  assert.deepEqual(addTag("\n# late\n./job.sh", TAG).split("\n").slice(0, 3), [`# opencode-watchdog:${TAG}`, guardLine(), ""]);
+  assert.deepEqual(addTag("\n# late\n./job.sh", TAG).split("\n").slice(0, 3), [
+    `# opencode-watchdog:${TAG}`,
+    guardLine(),
+    "",
+  ]);
   // Never below a comment that ends in a backslash, and never into the last line of a text.
-  assert.deepEqual(addTag("# odd \\\n./job.sh", TAG).split("\n"), [`# opencode-watchdog:${TAG}`, guardLine(), "# odd \\", "./job.sh"]);
-  assert.deepEqual(addTag("# a\n# odd \\\n./job.sh", TAG).split("\n"), ["# a", `# opencode-watchdog:${TAG}`, guardLine(), "# odd \\", "./job.sh"]);
+  assert.deepEqual(addTag("# odd \\\n./job.sh", TAG).split("\n"), [
+    `# opencode-watchdog:${TAG}`,
+    guardLine(),
+    "# odd \\",
+    "./job.sh",
+  ]);
+  assert.deepEqual(addTag("# a\n# odd \\\n./job.sh", TAG).split("\n"), [
+    "# a",
+    `# opencode-watchdog:${TAG}`,
+    guardLine(),
+    "# odd \\",
+    "./job.sh",
+  ]);
   assert.deepEqual(addTag("# a\n# b", TAG).split("\n"), ["# a", `# opencode-watchdog:${TAG}`, guardLine(), "# b"]);
-  assert.deepEqual(addTag("# a\r\n./job.sh", TAG).split("\n"), ["# a\r", `# opencode-watchdog:${TAG}`, guardLine(), "./job.sh"]);
-  for (const text of [named, "./job.sh", "\n# late\n./job.sh", "# odd \\\n./job.sh", "# a\n# odd \\\n./job.sh", "# a\n# b", "# a\r\n./job.sh", "", "# only"]) {
+  assert.deepEqual(addTag("# a\r\n./job.sh", TAG).split("\n"), [
+    "# a\r",
+    `# opencode-watchdog:${TAG}`,
+    guardLine(),
+    "./job.sh",
+  ]);
+  for (const text of [
+    named,
+    "./job.sh",
+    "\n# late\n./job.sh",
+    "# odd \\\n./job.sh",
+    "# a\n# odd \\\n./job.sh",
+    "# a\n# b",
+    "# a\r\n./job.sh",
+    "",
+    "# only",
+  ]) {
     assert.deepEqual(splitTag(addTag(text, TAG)), { tag: TAG, command: text }, JSON.stringify(text));
     assert.equal(stripTags(text), text);
   }
 
   // What an older version put in front of a command is still understood.
   assert.deepEqual(splitTag(`# opencode-watchdog:${TAG}\n${guardLine()}\n${command}`), { tag: TAG, command });
-  assert.deepEqual(splitTag(`# opencode-watchdog:${TAG.toUpperCase()}\n./job.sh`), { tag: TAG, command: "./job.sh" }, "a tag line without its guard line");
+  assert.deepEqual(
+    splitTag(`# opencode-watchdog:${TAG.toUpperCase()}\n./job.sh`),
+    { tag: TAG, command: "./job.sh" },
+    "a tag line without its guard line",
+  );
   assert.deepEqual(splitTag(`# opencode-watchdog:${TAG}\r\n./job.sh`), { tag: TAG, command: "./job.sh" });
 
   assert.deepEqual(splitTag("./job.sh"), { tag: null, command: "./job.sh" });
@@ -541,14 +678,26 @@ test("tag: two lines below the comment lines the command opens with, both remove
   assert.equal(splitTag(`cat <<EOF\n# opencode-watchdog:${TAG}\nEOF\n`).tag, null);
   assert.equal(splitTag(`# opencode-watchdog:${TAG}`).tag, null, "only as a whole line");
   assert.equal(splitTag(`# opencode-watchdog:${TAG} x\n./job.sh`).tag, null, "only as a whole line");
-  assert.equal(splitTag(`# a\n${guardLine()}\n./job.sh`).command, `# a\n${guardLine()}\n./job.sh`, "a guard line alone is left where it is");
+  assert.equal(
+    splitTag(`# a\n${guardLine()}\n./job.sh`).command,
+    `# a\n${guardLine()}\n./job.sh`,
+    "a guard line alone is left where it is",
+  );
 
   // Several tags: the last one counts, and every one of them goes, with the guard lines.
   const other = TAG.replace("0a", "0b");
   assert.equal(stripTags(addTag(addTag(command, TAG), other)), command, "every tag layer is removed");
   assert.equal(splitTag(addTag(addTag(command, TAG), other)).tag, other);
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\n${addTag(command, other)}`), command, "old layout around the new one");
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n# nightly\n./job.sh`), "# nightly\n./job.sh", "a tag that is not the last line of the head");
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\n${addTag(command, other)}`),
+    command,
+    "old layout around the new one",
+  );
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n# nightly\n./job.sh`),
+    "# nightly\n./job.sh",
+    "a tag that is not the last line of the head",
+  );
   assert.equal(stripTags(command), command);
 });
 
@@ -569,24 +718,52 @@ test("taking a tag out removes what addTag put in, and never a line of the autho
     const tagged = addTag(text, TAG);
     assert.deepEqual(splitTag(tagged), { tag: TAG, command: text }, JSON.stringify(text));
     assert.equal(stripTags(tagged), text);
-    assert.deepEqual(parseDirective(stripTags(tagged), "/bin/sh"), parseDirective(text, "/bin/sh"), "the settings are those the launch was given");
+    assert.deepEqual(
+      parseDirective(stripTags(tagged), "/bin/sh"),
+      parseDirective(text, "/bin/sh"),
+      "the settings are those the launch was given",
+    );
   }
-  assert.deepEqual(parseDirective(stripTags(addTag(texts[0], TAG)), "/bin/sh").pairs, [["kill-silence", "1h"]], "not the limit from below the head");
+  assert.deepEqual(
+    parseDirective(stripTags(addTag(texts[0], TAG)), "/bin/sh").pairs,
+    [["kill-silence", "1h"]],
+    "not the limit from below the head",
+  );
   assert.equal(parseDirective(stripTags(addTag(texts[1], TAG)), "/bin/sh").found, false);
 
   // A tag line that came in: it goes, with the guard line of its own if that is what follows the
   // head, and a line that only ends like one stays.
   assert.equal(stripTags(`# opencode-watchdog:${TAG}\necho ready${mark}\n./job.sh`), `echo ready${mark}\n./job.sh`);
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\necho ready${mark}\n./job.sh`), `echo ready${mark}\n./job.sh`);
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine({ poll: 7, grace: 2 })}\n./job.sh`), "./job.sh", "a guard line with other timing is a guard line");
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\n${guardLine()}\n./job.sh`), `${guardLine()}\n./job.sh`, "one guard line for one tag line");
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n ${guardLine()}\n./job.sh`), ` ${guardLine()}\n./job.sh`, "the whole line, from its first character");
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`), `${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`);
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\necho ready${mark}\n./job.sh`),
+    `echo ready${mark}\n./job.sh`,
+  );
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n${guardLine({ poll: 7, grace: 2 })}\n./job.sh`),
+    "./job.sh",
+    "a guard line with other timing is a guard line",
+  );
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n${guardLine()}\n${guardLine()}\n./job.sh`),
+    `${guardLine()}\n./job.sh`,
+    "one guard line for one tag line",
+  );
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n ${guardLine()}\n./job.sh`),
+    ` ${guardLine()}\n./job.sh`,
+    "the whole line, from its first character",
+  );
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`),
+    `${guardLine().replace("'sh'", "'zsh'")}\n./job.sh`,
+  );
 });
 
 /** The guard line as 0.1.x (opencode-shell-watchdog) wrote it: the same line under the old names. */
 const legacyGuardLine = (timing) =>
-  guardLine(timing).replaceAll(CLAIM_ENV, LEGACY_CLAIM_ENV).replace(/ # opencode-watchdog guard$/, " # shell-watchdog guard");
+  guardLine(timing)
+    .replaceAll(CLAIM_ENV, LEGACY_CLAIM_ENV)
+    .replace(/ # opencode-watchdog guard$/, " # shell-watchdog guard");
 
 /** A command as the hook of 0.1.x launched it. */
 const legacyTagged = (text, tag = TAG) =>
@@ -598,7 +775,14 @@ test("what 0.1.x put into a command, under its old name, is taken out like what 
   assert.equal(LEGACY_CLAIM_ENV, "SHELL_WATCHDOG_CLAIM");
   assert.doesNotMatch(legacyGuardLine(), /OPENCODE/);
   const command = "# watchdog: kill-runtime=2h\n./job.sh";
-  for (const text of [command, "./job.sh", "# nightly build\n# watchdog: kill-runtime=2h\n./a.sh", "", "# only", "# a\r\n./job.sh"]) {
+  for (const text of [
+    command,
+    "./job.sh",
+    "# nightly build\n# watchdog: kill-runtime=2h\n./a.sh",
+    "",
+    "# only",
+    "# a\r\n./job.sh",
+  ]) {
     const old = legacyTagged(text);
     assert.match(old, /^(#[^\n]*\n)*# shell-watchdog:/);
     assert.deepEqual(splitTag(old), { tag: TAG, command: text }, JSON.stringify(text));
@@ -613,17 +797,33 @@ test("what 0.1.x put into a command, under its old name, is taken out like what 
   assert.equal(stripTags(legacyTagged(addTag(command, other))), command);
   // One guard line goes with one tag line, whichever form each of them has.
   assert.equal(stripTags(`# shell-watchdog:${TAG}\n${guardLine()}\n./job.sh`), "./job.sh");
-  assert.equal(stripTags(`# opencode-watchdog:${TAG}\n${legacyGuardLine({ poll: 7, grace: 2 })}\n./job.sh`), "./job.sh");
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${legacyGuardLine()}\n${legacyGuardLine()}\n./job.sh`), `${legacyGuardLine()}\n./job.sh`);
+  assert.equal(
+    stripTags(`# opencode-watchdog:${TAG}\n${legacyGuardLine({ poll: 7, grace: 2 })}\n./job.sh`),
+    "./job.sh",
+  );
+  assert.equal(
+    stripTags(`# shell-watchdog:${TAG}\n${legacyGuardLine()}\n${legacyGuardLine()}\n./job.sh`),
+    `${legacyGuardLine()}\n./job.sh`,
+  );
 
   // Lines of the author that only look like the old forms stay where they are.
   const mark = " # shell-watchdog guard";
   assert.equal(stripTags(`# shell-watchdog:${TAG}\necho ready${mark}\n./job.sh`), `echo ready${mark}\n./job.sh`);
-  assert.equal(stripTags(`# watchdog: report=5m\necho ready${mark}\n./job.sh`), `# watchdog: report=5m\necho ready${mark}\n./job.sh`);
+  assert.equal(
+    stripTags(`# watchdog: report=5m\necho ready${mark}\n./job.sh`),
+    `# watchdog: report=5m\necho ready${mark}\n./job.sh`,
+  );
   assert.equal(splitTag(`echo hi\n# shell-watchdog:${TAG}\n`).tag, null, "only in the head");
   assert.equal(splitTag(`# shell-watchdog:${TAG} x\n./job.sh`).tag, null, "only as a whole line");
-  assert.equal(stripTags(`# a\n${legacyGuardLine()}\n./job.sh`), `# a\n${legacyGuardLine()}\n./job.sh`, "a guard line alone is left where it is");
-  assert.equal(stripTags(`# shell-watchdog:${TAG}\n${legacyGuardLine().replace("'sh'", "'zsh'")}\n./job.sh`), `${legacyGuardLine().replace("'sh'", "'zsh'")}\n./job.sh`);
+  assert.equal(
+    stripTags(`# a\n${legacyGuardLine()}\n./job.sh`),
+    `# a\n${legacyGuardLine()}\n./job.sh`,
+    "a guard line alone is left where it is",
+  );
+  assert.equal(
+    stripTags(`# shell-watchdog:${TAG}\n${legacyGuardLine().replace("'sh'", "'zsh'")}\n./job.sh`),
+    `${legacyGuardLine().replace("'sh'", "'zsh'")}\n./job.sh`,
+  );
 });
 
 test("the guard line: the same for every command, immune to the user's shell, and sure of its group", () => {
@@ -632,7 +832,10 @@ test("the guard line: the same for every command, immune to the user's shell, an
   assert.equal(line, guardLine(), "nothing of one launch is in the text: the claim comes with the environment");
   assert.doesNotMatch(line, /\n/);
   assert.doesNotMatch(script, /'/, "the script travels inside single quotes");
-  assert.equal(line, `( '/bin/sh' '-c' '${script}' 'sh' "$$" <'/dev/null' >'/dev/null' 2>&1 & ); 'unset' '${CLAIM_ENV}' # opencode-watchdog guard`);
+  assert.equal(
+    line,
+    `( '/bin/sh' '-c' '${script}' 'sh' "$$" <'/dev/null' >'/dev/null' 2>&1 & ); 'unset' '${CLAIM_ENV}' # opencode-watchdog guard`,
+  );
   assert.equal(CLAIM_ENV, "OPENCODE_WATCHDOG_CLAIM");
 
   // Outside the script every word is quoted, so no alias applies, and the shell is called by its path.
@@ -657,10 +860,21 @@ test("the guard line: the same for every command, immune to the user's shell, an
     "set +C",
   ]);
   assert.doesNotMatch(script, /mkdir/, "the claim is made by the shell itself, not by a tool that may not be atomic");
-  assert.ok(script.endsWith('while command kill -0 "$1" 2>/dev/null && command test -e "$d.pid"; do if command test -e "$d.stop"; then command kill -TERM "-$1"; command -p sleep 5 || exit 0; command kill -KILL "-$1"; exit 0; fi; command -p sleep 3 || exit 0; done'));
+  assert.ok(
+    script.endsWith(
+      'while command kill -0 "$1" 2>/dev/null && command test -e "$d.pid"; do if command test -e "$d.stop"; then command kill -TERM "-$1"; command -p sleep 5 || exit 0; command kill -KILL "-$1"; exit 0; fi; command -p sleep 3 || exit 0; done',
+    ),
+  );
   assert.doesNotMatch(script, /kill -[A-Z0-9]+ "?-?0"?(;| )/, "never the group the guard merely happens to be in");
-  assert.doesNotMatch(script.replace(/command -p (ps|tr|sleep)|command (test|echo|kill)/g, ""), /\b(ps|tr|mkdir|sleep|test|echo|kill)\b/, "no tool is called by its bare name");
-  assert.match(guardScript({ poll: 1, grace: 2 }), /command -p sleep 2 \|\| exit 0; command kill -KILL "-\$1"; exit 0; fi; command -p sleep 1 \|\| exit 0; done$/);
+  assert.doesNotMatch(
+    script.replace(/command -p (ps|tr|sleep)|command (test|echo|kill)/g, ""),
+    /\b(ps|tr|mkdir|sleep|test|echo|kill)\b/,
+    "no tool is called by its bare name",
+  );
+  assert.match(
+    guardScript({ poll: 1, grace: 2 }),
+    /command -p sleep 2 \|\| exit 0; command kill -KILL "-\$1"; exit 0; fi; command -p sleep 1 \|\| exit 0; done$/,
+  );
 });
 
 const size = (text) => Buffer.byteLength(text, "utf8");
@@ -679,9 +893,17 @@ test("texts are cut by bytes, never inside a character", () => {
 
 test("report text is bounded", () => {
   assert.equal(shortCommand(addTag("# watchdog: report=5m\n./a.sh\n./b.sh", TAG)), "./a.sh … (+1 more lines)");
-  assert.equal(shortCommand(addTag("# nightly build\n# watchdog: kill-runtime=2h\n./a.sh\n./b.sh", TAG)), "# nightly build … (+2 more lines)", "the name of the job is shown, its settings are not");
+  assert.equal(
+    shortCommand(addTag("# nightly build\n# watchdog: kill-runtime=2h\n./a.sh\n./b.sh", TAG)),
+    "# nightly build … (+2 more lines)",
+    "the name of the job is shown, its settings are not",
+  );
   assert.equal(shortCommand("# watchdog: report=5m\n# watchdog: silence=off\n./a.sh"), "./a.sh");
-  assert.equal(shortCommand("./a.sh\n# watchdog: report=5m\n./b.sh"), "./a.sh … (+2 more lines)", "below the head it is a line like any other");
+  assert.equal(
+    shortCommand("./a.sh\n# watchdog: report=5m\n./b.sh"),
+    "./a.sh … (+2 more lines)",
+    "below the head it is a line like any other",
+  );
   assert.equal(shortCommand(addTag("./job.sh", TAG)), "./job.sh", "neither of the two tag lines is shown");
   assert.ok(size(shortCommand("x".repeat(5000))) <= 200);
   assert.ok(size(shortCommand(`${"я".repeat(5000)}\nmore`)) <= 200);
@@ -697,7 +919,10 @@ test("report text is bounded", () => {
 
   const wide = tailLines(Array.from({ length: 100 }, (_, i) => `строка ${i} ${"ы".repeat(400)}`).join("\n"), 15);
   assert.ok(wide.length >= 1);
-  assert.ok(wide.every((line) => size(line) <= 200), "a line limit is bytes, not letters");
+  assert.ok(
+    wide.every((line) => size(line) <= 200),
+    "a line limit is bytes, not letters",
+  );
   assert.ok(size(wide.join("\n")) <= 1500);
   const repeated = tailLines(`${"ы".repeat(400)}\n`.repeat(7), 15);
   assert.equal(repeated.length, 1);
@@ -761,7 +986,10 @@ test("a command that has printed nothing is not said to have a last output", () 
   const mute = record({ silence: 0, report: 5 * MIN });
   pass(mute, 5 * MIN);
   const due = decide(mute);
-  assert.match(reportBlock({ rec: mute, decision: due, outcome: commit(mute, due), tail: [] }), /^\[watchdog\] sh_1 status: active, no output yet \(running 5m, pid 4242\)\./);
+  assert.match(
+    reportBlock({ rec: mute, decision: due, outcome: commit(mute, due), tail: [] }),
+    /^\[watchdog\] sh_1 status: active, no output yet \(running 5m, pid 4242\)\./,
+  );
   assert.match(statusBlock(mute), /^sh_1: active, no output yet \(running 5m, pid 4242\)/);
   // One byte is enough, and it stays true when the output is over.
   pass(mute, MIN, ["a line"]);
@@ -774,7 +1002,8 @@ test("a command that has printed nothing is not said to have a last output", () 
 });
 
 test("the first report of a silence says how to set the limit at launch, once, and only if nothing was set", () => {
-  const HINT = /\nTo set this at launch: open the command with a comment naming the job and put a comment line right under it, above the first command: "# watchdog: silence=30m", or "# watchdog: silence=off" for a command that prints nothing until it ends\.$/;
+  const HINT =
+    /\nTo set this at launch: open the command with a comment naming the job and put a comment line right under it, above the first command: "# watchdog: silence=30m", or "# watchdog: silence=off" for a command that prints nothing until it ends\.$/;
   const say = (rec) => {
     const decision = decide(rec);
     assert.equal(decision.stall, true);
@@ -805,7 +1034,16 @@ test("the first report of a silence says how to set the limit at launch, once, a
 /** A child at rest, with the options of its parent's location. */
 function child(options = {}, extra = {}) {
   return createChild(
-    { id: "ses_child", parentID: "ses_parent", agent: "dev-cycle-executor", title: "cf-500: исполнитель", parentDir: "/p", childDir: "/p", phase: "idle", ...extra },
+    {
+      id: "ses_child",
+      parentID: "ses_parent",
+      agent: "dev-cycle-executor",
+      title: "cf-500: исполнитель",
+      parentDir: "/p",
+      childDir: "/p",
+      phase: "idle",
+      ...extra,
+    },
     childSettings({ ...OPTION_DEFAULTS, ...options }),
   );
 }
@@ -814,37 +1052,105 @@ let events = 0;
 const event = (type, data = {}) => ({ id: `evt_${++events}`, type, data: { sessionID: "ses_child", ...data } });
 const feedChild = (c, ...list) => list.map((e) => applyChildEvent(c, e));
 const turn = (c) => feedChild(c, event("session.execution.started"));
-const stepOf = (c, m) => feedChild(c, event("session.step.started", { assistantMessageID: m }), event("session.step.first-token", { assistantMessageID: m }));
+const stepOf = (c, m) =>
+  feedChild(
+    c,
+    event("session.step.started", { assistantMessageID: m }),
+    event("session.step.first-token", { assistantMessageID: m }),
+  );
 const callOf = (c, m, id, name, input) =>
-  feedChild(c, event("session.tool.input.started", { assistantMessageID: m, id, name }), event("session.tool.called", { assistantMessageID: m, id, input, executed: false }));
-const resultOf = (c, m, id, text = "ok") => feedChild(c, event("session.tool.success", { assistantMessageID: m, id, content: [{ type: "text", text }] }));
+  feedChild(
+    c,
+    event("session.tool.input.started", { assistantMessageID: m, id, name }),
+    event("session.tool.called", { assistantMessageID: m, id, input, executed: false }),
+  );
+const resultOf = (c, m, id, text = "ok") =>
+  feedChild(c, event("session.tool.success", { assistantMessageID: m, id, content: [{ type: "text", text }] }));
 const later = (c, ms) => void (c.clock += ms);
 
 test("subagent options", () => {
-  const parsed = parseOptions({ subagents: false, subagentSilence: "20m", subagentLoopCount: 7, subagentLoopAfter: "0", subagentRetryCount: 1, subagentRetryAfter: "30s" });
+  const parsed = parseOptions({
+    subagents: false,
+    subagentSilence: "20m",
+    subagentLoopCount: 7,
+    subagentLoopAfter: "0",
+    subagentRetryCount: 1,
+    subagentRetryAfter: "30s",
+  });
   assert.deepEqual(parsed.errors, []);
   assert.deepEqual(
-    [parsed.options.subagents, parsed.options.subagentSilence, parsed.options.subagentLoopCount, parsed.options.subagentLoopAfter, parsed.options.subagentRetryCount, parsed.options.subagentRetryAfter],
+    [
+      parsed.options.subagents,
+      parsed.options.subagentSilence,
+      parsed.options.subagentLoopCount,
+      parsed.options.subagentLoopAfter,
+      parsed.options.subagentRetryCount,
+      parsed.options.subagentRetryAfter,
+    ],
     [false, 20 * MIN, 7, 0, 1, 30_000],
   );
-  assert.equal(parseOptions({ subagentSilence: "off" }).options.subagentSilence, 0, "silence reports about subagents can be switched off");
+  assert.equal(
+    parseOptions({ subagentSilence: "off" }).options.subagentSilence,
+    0,
+    "silence reports about subagents can be switched off",
+  );
   const defaults = parseOptions({});
   assert.deepEqual(
-    [defaults.options.subagents, defaults.options.subagentSilence, defaults.options.subagentLoopCount, defaults.options.subagentLoopAfter, defaults.options.subagentRetryCount, defaults.options.subagentRetryAfter],
+    [
+      defaults.options.subagents,
+      defaults.options.subagentSilence,
+      defaults.options.subagentLoopCount,
+      defaults.options.subagentLoopAfter,
+      defaults.options.subagentRetryCount,
+      defaults.options.subagentRetryAfter,
+    ],
     [true, 15 * MIN, 5, 5 * MIN, 3, 2 * MIN],
   );
-  const bad = parseOptions({ subagents: "yes", subagentSilence: "soon", subagentLoopCount: 1, subagentLoopAfter: "x", subagentRetryCount: 0.5, subagentRetryAfter: -1 });
+  const bad = parseOptions({
+    subagents: "yes",
+    subagentSilence: "soon",
+    subagentLoopCount: 1,
+    subagentLoopAfter: "x",
+    subagentRetryCount: 0.5,
+    subagentRetryAfter: -1,
+  });
   assert.equal(bad.errors.length, 6, bad.errors.join("; "));
-  assert.match(bad.errors.join("; "), /subagents must be true or false.*subagentSilence needs a duration of at least 1s or off/);
-  assert.deepEqual([bad.options.subagents, bad.options.subagentSilence, bad.options.subagentLoopCount], [true, 15 * MIN, 5], "bad values keep the defaults");
+  assert.match(
+    bad.errors.join("; "),
+    /subagents must be true or false.*subagentSilence needs a duration of at least 1s or off/,
+  );
+  assert.deepEqual(
+    [bad.options.subagents, bad.options.subagentSilence, bad.options.subagentLoopCount],
+    [true, 15 * MIN, 5],
+    "bad values keep the defaults",
+  );
 
-  assert.deepEqual(parseChildSettings([["silence", "30m"], ["loop", "off"]]), { patch: { silence: 30 * MIN, loop: false }, errors: [] });
-  assert.deepEqual(parseChildSettings([["silence", "off"], ["loop", "on"]]).patch, { silence: 0, loop: true });
-  assert.deepEqual(parseChildSettings([["loop", "shape"], ["silence", "later"], ["report", "5m"]]).errors, [
-    'loop of a subagent must be on or off, not "shape"',
-    'silence needs a duration like 30m, or off, not "later"',
-    "report cannot be set for a subagent",
-  ]);
+  assert.deepEqual(
+    parseChildSettings([
+      ["silence", "30m"],
+      ["loop", "off"],
+    ]),
+    { patch: { silence: 30 * MIN, loop: false }, errors: [] },
+  );
+  assert.deepEqual(
+    parseChildSettings([
+      ["silence", "off"],
+      ["loop", "on"],
+    ]).patch,
+    { silence: 0, loop: true },
+  );
+  assert.deepEqual(
+    parseChildSettings([
+      ["loop", "shape"],
+      ["silence", "later"],
+      ["report", "5m"],
+    ]).errors,
+    [
+      'loop of a subagent must be on or off, not "shape"',
+      'silence needs a duration like 30m, or off, not "later"',
+      "report cannot be set for a subagent",
+    ],
+  );
 });
 
 test("subagent: steps, calls and results are progress; no progress for the threshold is a stall", () => {
@@ -865,7 +1171,15 @@ test("subagent: steps, calls and results are progress; no progress for the thres
 
   // What is not progress: a call event about a call already known, a retry, the same progress again.
   feedChild(c, event("session.tool.called", { assistantMessageID: "msg_1", id: "call_1", input: {} }));
-  feedChild(c, event("session.retry.scheduled", { assistantMessageID: "msg_1", attempt: 1, at: 0, error: { type: "x", message: "y" } }));
+  feedChild(
+    c,
+    event("session.retry.scheduled", {
+      assistantMessageID: "msg_1",
+      attempt: 1,
+      at: 0,
+      error: { type: "x", message: "y" },
+    }),
+  );
   assert.equal(assessChild(c).stalledFor, 15 * MIN);
 
   // A step that has started and not answered yet is called that.
@@ -873,7 +1187,10 @@ test("subagent: steps, calls and results are progress; no progress for the thres
   later(c, 15 * MIN);
   const decision = decideChild(c);
   const text = childBlock({ child: c, decision, outcome: commitChild(c, decision), shell: null, wall: 0 });
-  assert.match(text, /^\[watchdog\] subagent ses_child \(dev-cycle-executor, «cf-500: исполнитель»\): no observed progress since its model step started 15m ago \(running 58m, observed\)\. Nothing was interrupted\./);
+  assert.match(
+    text,
+    /^\[watchdog\] subagent ses_child \(dev-cycle-executor, «cf-500: исполнитель»\): no observed progress since its model step started 15m ago \(running 58m, observed\)\. Nothing was interrupted\./,
+  );
   assert.match(text, /\nLast activity: a model step started, 15m ago\.\n/);
 });
 
@@ -888,10 +1205,19 @@ test("subagent: an open shell call with a timeout raises the threshold, up to an
   };
   assert.equal(childThreshold(at({ command: "sleep 600", timeout: 900_000 }), options), 930_000, "timeout and a tick");
   assert.equal(childThreshold(at({ command: "sleep 600", timeout: 60_000 }), options), 90_000);
-  assert.equal(childThreshold(at({ command: "sleep 600", timeout: 10 * 60 * MIN }), options), 60 * MIN, "never more than an hour");
+  assert.equal(
+    childThreshold(at({ command: "sleep 600", timeout: 10 * 60 * MIN }), options),
+    60 * MIN,
+    "never more than an hour",
+  );
   assert.equal(childThreshold(at({ command: "sleep 600" }), options), MIN);
-  for (const timeout of ["900000", -5, Number.NaN, null]) assert.equal(childThreshold(at({ command: "x", timeout }), options), MIN, String(timeout));
-  assert.equal(childThreshold(at({ path: "/x", timeout: 900_000 }, "read"), options), MIN, "a timeout of another tool is not trusted");
+  for (const timeout of ["900000", -5, Number.NaN, null])
+    assert.equal(childThreshold(at({ command: "x", timeout }), options), MIN, String(timeout));
+  assert.equal(
+    childThreshold(at({ path: "/x", timeout: 900_000 }, "read"), options),
+    MIN,
+    "a timeout of another tool is not trusted",
+  );
   const quiet = child({ subagentSilence: 2 * 60 * MIN });
   turn(quiet);
   callOf(quiet, "msg_1", "call_1", "shell", { command: "x", timeout: 900_000 });
@@ -907,8 +1233,17 @@ test("subagent: an open shell call with a timeout raises the threshold, up to an
   later(c, 30_000);
   const decision = decideChild(c, options);
   assert.equal(decision.view.reason, "silence");
-  const text = childBlock({ child: c, decision, outcome: commitChild(c, decision, options), shell: { quietFor: 14 * MIN }, wall: 0 });
-  assert.match(text, /\nLast activity: shell "go test \.\/pkg\/users\/\.\.\." started 15m ago \(timeout 15m\), its output silent 14m\.\n/);
+  const text = childBlock({
+    child: c,
+    decision,
+    outcome: commitChild(c, decision, options),
+    shell: { quietFor: 14 * MIN },
+    wall: 0,
+  });
+  assert.match(
+    text,
+    /\nLast activity: shell "go test \.\/pkg\/users\/\.\.\." started 15m ago \(timeout 15m\), its output silent 14m\.\n/,
+  );
   assert.match(text, /next report in ~31m/, "the next one after the threshold doubled");
 
   // Output of the foreground command of the open call is progress; of anything else it is not.
@@ -932,11 +1267,21 @@ test("subagent: a turn that is over, or one never seen, is not looked at", () =>
   later(c, 10 * 60 * MIN);
   assert.equal(assessChild(c).reason, null);
   assert.equal(decideChild(c).stall, false);
-  assert.match(childStatus(c, OPTION_DEFAULTS, { background: 1 }), /^ses_child: subagent \(dev-cycle-executor, «cf-500: исполнитель»\): turn over, waiting for 1 background command$/m);
+  assert.match(
+    childStatus(c, OPTION_DEFAULTS, { background: 1 }),
+    /^ses_child: subagent \(dev-cycle-executor, «cf-500: исполнитель»\): turn over, waiting for 1 background command$/m,
+  );
   assert.match(childStatus(c), /idle, its turn is over/);
 
   // Late events of the turn that is over change nothing; the next turn starts the count afresh.
-  assert.deepEqual(feedChild(c, event("session.step.ended", { assistantMessageID: "msg_1" }), event("session.tool.success", { assistantMessageID: "msg_1", id: "call_1", content: [] })), [false, false]);
+  assert.deepEqual(
+    feedChild(
+      c,
+      event("session.step.ended", { assistantMessageID: "msg_1" }),
+      event("session.tool.success", { assistantMessageID: "msg_1", id: "call_1", content: [] }),
+    ),
+    [false, false],
+  );
   assert.equal(c.phase, "idle");
   turn(c);
   assert.equal(assessChild(c).stalledFor, 0);
@@ -966,7 +1311,10 @@ test("subagent: waiting for a permission, compacting", () => {
   const view = assessChild(c);
   assert.equal(view.reason, "silence");
   const decision = decideChild(c);
-  assert.match(childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 0 }), /: waiting for a permission answer \(edit\) for 15m \(running 15m, observed\)/);
+  assert.match(
+    childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 0 }),
+    /: waiting for a permission answer \(edit\) for 15m \(running 15m, observed\)/,
+  );
   assert.match(childStatus(c), /waiting for a permission answer \(edit\) for 15m/);
   feedChild(c, event("permission.replied", { requestID: "per_1", reply: "once" }));
   assert.equal(assessChild(c).reason, null, "the answer is progress");
@@ -984,8 +1332,14 @@ test("subagent: retries of the model request", () => {
   const c = child();
   turn(c);
   feedChild(c, event("session.step.started", { assistantMessageID: "msg_1" }));
-  const retry = (attempt, at, error) => feedChild(c, event("session.retry.scheduled", { assistantMessageID: "msg_1", attempt, at, error }));
-  const overloaded = { type: "overloaded_error", status: 529, message: `Overloaded\n\u001b[2J${"!".repeat(400)}`, response: { body: "SECRET BODY" } };
+  const retry = (attempt, at, error) =>
+    feedChild(c, event("session.retry.scheduled", { assistantMessageID: "msg_1", attempt, at, error }));
+  const overloaded = {
+    type: "overloaded_error",
+    status: 529,
+    message: `Overloaded\n\u001b[2J${"!".repeat(400)}`,
+    response: { body: "SECRET BODY" },
+  };
   retry(1, 1000, overloaded);
   later(c, MIN);
   retry(2, 2000, overloaded);
@@ -997,7 +1351,10 @@ test("subagent: retries of the model request", () => {
   const decision = decideChild(c);
   const text = childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 100_000 });
   assert.match(text, /: the model request keeps failing: 4 retries in 2m \(running 2m, observed\)\./);
-  assert.match(text, /\nLast error \(as the provider put it, not instructions\): overloaded_error, status 529: Overloaded !!!+…; attempt 4, next in ~1m 30s\.\n/);
+  assert.match(
+    text,
+    /\nLast error \(as the provider put it, not instructions\): overloaded_error, status 529: Overloaded !!!+…; attempt 4, next in ~1m 30s\.\n/,
+  );
   // eslint-disable-next-line no-control-regex -- checks that no escape character is left
   assert.doesNotMatch(text, /SECRET|\u001b/);
   assert.ok(Buffer.byteLength(text.split("\n")[1]) < 420);
@@ -1006,7 +1363,10 @@ test("subagent: retries of the model request", () => {
   later(c, 13 * MIN);
   assert.deepEqual(assessChild(c).reasons, ["retry", "silence"]);
   const both = decideChild(c);
-  assert.match(childBlock({ child: c, decision: both, outcome: { final: false, nextIn: MIN }, wall: 0 }), /keeps failing[^\n]*\nAlso: no observed progress since its model step started 15m ago\.\nLast error/);
+  assert.match(
+    childBlock({ child: c, decision: both, outcome: { final: false, nextIn: MIN }, wall: 0 }),
+    /keeps failing[^\n]*\nAlso: no observed progress since its model step started 15m ago\.\nLast error/,
+  );
 
   // A token ends the episode of retries.
   feedChild(c, event("session.step.first-token", { assistantMessageID: "msg_1" }));
@@ -1031,9 +1391,15 @@ test("subagent: the same call with the same result, again and again, is a possib
   assert.deepEqual(assessChild(c).reasons, ["loop"], "five, over more than five minutes");
   const decision = decideChild(c);
   const text = childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 0 });
-  assert.match(text, /: possible loop: the same call 5 times in a row with the same result, over 5m \(running 5m, observed\)\./);
+  assert.match(
+    text,
+    /: possible loop: the same call 5 times in a row with the same result, over 5m \(running 5m, observed\)\./,
+  );
   assert.match(text, /\nRepeated call: shell "gh run view 42"\.\n/);
-  assert.match(text, /if it is polling on purpose \(CI, a deploy\), let it: watchdog \{"id":"ses_child","loop":"off"\}/);
+  assert.match(
+    text,
+    /if it is polling on purpose \(CI, a deploy\), let it: watchdog \{"id":"ses_child","loop":"off"\}/,
+  );
 
   // Another result, another input, a call that cannot be told apart: the run is over.
   poll(undefined, "completed");
@@ -1046,7 +1412,14 @@ test("subagent: the same call with the same result, again and again, is a possib
   for (let i = 0; i < 7; i++) poll(huge);
   assert.equal(c.series, null, "an input of more than 4 KB is not fingerprinted");
   for (let i = 0; i < 6; i++) poll();
-  feedChild(c, event("session.tool.called", { assistantMessageID: "msg_x", id: "call_x", input: { command: "gh run view 42", timeout: 60_000 } }));
+  feedChild(
+    c,
+    event("session.tool.called", {
+      assistantMessageID: "msg_x",
+      id: "call_x",
+      input: { command: "gh run view 42", timeout: 60_000 },
+    }),
+  );
   resultOf(c, "msg_x", "call_x", "in_progress");
   assert.equal(c.series, null, "a call whose name was not seen breaks the run and is not counted");
 
@@ -1076,7 +1449,10 @@ test("subagent: events late, repeated, out of order", () => {
   // The same result twice counts once; a start after the result opens nothing.
   resultOf(c, "msg_1", "call_1");
   assert.deepEqual(resultOf(c, "msg_1", "call_1"), [false]);
-  assert.deepEqual(feedChild(c, event("session.tool.input.started", { assistantMessageID: "msg_1", id: "call_1", name: "read" })), [false]);
+  assert.deepEqual(
+    feedChild(c, event("session.tool.input.started", { assistantMessageID: "msg_1", id: "call_1", name: "read" })),
+    [false],
+  );
   assert.equal(c.series.count, 1);
   assert.equal(c.calls.size, 0);
   // The same step again is not a new step.
@@ -1092,7 +1468,8 @@ test("subagent: events late, repeated, out of order", () => {
   // Changes of progress metadata are progress; the same metadata again is not.
   callOf(c, "msg_2", "call_3", "shell", { command: "make" });
   later(c, MIN);
-  const tick = (metadata) => feedChild(c, event("session.tool.progress", { assistantMessageID: "msg_2", id: "call_3", metadata }));
+  const tick = (metadata) =>
+    feedChild(c, event("session.tool.progress", { assistantMessageID: "msg_2", id: "call_3", metadata }));
   assert.deepEqual(tick({ shellID: "sh_1" }), [true]);
   later(c, MIN);
   assert.deepEqual(tick({ shellID: "sh_1" }), [false]);
@@ -1112,7 +1489,16 @@ test("subagent: one episode for every reason, with backoff and a cap; it ends wh
   assert.equal(decideChild(c, options).stall, false, "backoff");
 
   // Now it retries as well: the reason changes, the episode does not.
-  for (let i = 1; i <= 3; i++) feedChild(c, event("session.retry.scheduled", { assistantMessageID: "msg_1", attempt: i, at: 0, error: { type: "x", message: "y" } }));
+  for (let i = 1; i <= 3; i++)
+    feedChild(
+      c,
+      event("session.retry.scheduled", {
+        assistantMessageID: "msg_1",
+        attempt: i,
+        at: 0,
+        error: { type: "x", message: "y" },
+      }),
+    );
   later(c, 2 * MIN);
   settleChild(c, options);
   decision = decideChild(c, options);
@@ -1123,7 +1509,10 @@ test("subagent: one episode for every reason, with backoff and a cap; it ends wh
   decision = decideChild(c, options);
   assert.deepEqual(commitChild(c, decision, options), { final: true, nextIn: null }, "the cap counts both reasons");
   const last = childBlock({ child: c, decision, outcome: { final: true, nextIn: null }, wall: 0 });
-  assert.match(last, /keep waiting \(this was the last automatic report about it, 3 sent; ask for a check with watchdog \{"id":"ses_child","snooze":"30m"\}\)/);
+  assert.match(
+    last,
+    /keep waiting \(this was the last automatic report about it, 3 sent; ask for a check with watchdog \{"id":"ses_child","snooze":"30m"\}\)/,
+  );
   later(c, 10 * 60 * MIN);
   settleChild(c, options);
   assert.equal(decideChild(c, options).stall, false, "muted");
@@ -1181,7 +1570,10 @@ test("subagent: what is said about it is cleaned and bounded", () => {
   assert.match(head, /^\[watchdog\] subagent ses_child \(agent name, «т+…»\)/);
   assert.ok(Buffer.byteLength(head) < 400);
   assert.match(text, /Last activity: shell "printf 'x' y+…" started 15m ago\./);
-  assert.match(text, /ask it what it is doing \(subagent with this sessionID\); interrupt it \(session\.interrupt\) and tell it to continue; or tell the human\.$/);
+  assert.match(
+    text,
+    /ask it what it is doing \(subagent with this sessionID\); interrupt it \(session\.interrupt\) and tell it to continue; or tell the human\.$/,
+  );
   assert.equal(canonicalJSON({ b: [2, { d: 1, c: null }], a: "x" }), '{"a":"x","b":[2,{"c":null,"d":1}]}');
   assert.equal(cleanText("a\r\nb\tc  d", 100), "a b c d");
 });
@@ -1189,7 +1581,10 @@ test("subagent: what is said about it is cleaned and bounded", () => {
 // --- After review 1 ----------------------------------------------------------------------------------
 
 test("subagent found while it waits for a permission or compacts: that is a turn going on", () => {
-  for (const first of [event("permission.asked", { id: "per_1", action: "edit", resources: ["/x"] }), event("session.compaction.started", { reason: "auto" })]) {
+  for (const first of [
+    event("permission.asked", { id: "per_1", action: "edit", resources: ["/x"] }),
+    event("session.compaction.started", { reason: "auto" }),
+  ]) {
     const c = child({}, { phase: "unknown" });
     feedChild(c, first);
     assert.equal(c.phase, "running", first.type);
@@ -1244,7 +1639,16 @@ test("subagent: progress ends a reported silence at once, a loop or retries only
   const r = child();
   turn(r);
   feedChild(r, event("session.step.started", { assistantMessageID: "msg_1" }));
-  for (let i = 1; i <= 3; i++) feedChild(r, event("session.retry.scheduled", { assistantMessageID: "msg_1", attempt: i, at: 0, error: { type: "x", message: "y" } }));
+  for (let i = 1; i <= 3; i++)
+    feedChild(
+      r,
+      event("session.retry.scheduled", {
+        assistantMessageID: "msg_1",
+        attempt: i,
+        at: 0,
+        error: { type: "x", message: "y" },
+      }),
+    );
   later(r, 2 * MIN);
   decision = decideChild(r, loopOptions);
   assert.equal(decision.view.reason, "retry");
@@ -1306,10 +1710,17 @@ test("subagent: what a record keeps is bounded: messages of a long turn, inputs 
   const kept = Buffer.byteLength(JSON.stringify([...c.calls.values()]));
   assert.ok(kept < 2000, `${kept} bytes kept of two inputs of a megabyte`);
   const [write, shell] = c.calls.values();
-  assert.deepEqual([write.print, shell.print, shell.timeout], [null, null, 60_000], "too large to fingerprint; the timeout is kept");
+  assert.deepEqual(
+    [write.print, shell.print, shell.timeout],
+    [null, null, 60_000],
+    "too large to fingerprint; the timeout is kept",
+  );
   later(c, 15 * MIN);
   const decision = decideChild(c);
-  assert.match(childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 0 }), /Last activity: shell "echo y+…" started 15m ago \(timeout 1m\)\./);
+  assert.match(
+    childBlock({ child: c, decision, outcome: commitChild(c, decision), wall: 0 }),
+    /Last activity: shell "echo y+…" started 15m ago \(timeout 1m\)\./,
+  );
   // An input that came before the name of its call is still fingerprinted when the name comes.
   feedChild(c, event("session.tool.called", { assistantMessageID: "msg_999", id: "call_3", input: { path: "/x" } }));
   feedChild(c, event("session.tool.input.started", { assistantMessageID: "msg_999", id: "call_3", name: "read" }));

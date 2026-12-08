@@ -10,7 +10,16 @@ import { randomUUID } from "node:crypto";
 import { CHILD_EVENTS, parseOptions } from "./core.js";
 import { createIO } from "./io.js";
 import { follow } from "./stream.js";
-import { addInstance, beforeCreate, discoverActive, handleEvent, removeInstance, sharedState, tick, toolCall } from "./watchdog.js";
+import {
+  addInstance,
+  beforeCreate,
+  discoverActive,
+  handleEvent,
+  removeInstance,
+  sharedState,
+  tick,
+  toolCall,
+} from "./watchdog.js";
 
 // Text, reasoning and tool-input deltas are not wanted: their rate is not bounded, and they tell
 // nothing that a step or a call does not.
@@ -50,9 +59,16 @@ Subagents you start are watched from their events, and reported to you: no progr
 const TOOL_INPUT = {
   type: "object",
   properties: {
-    id: { type: "string", description: "Shell ID (sh_...) or subagent session ID (ses_...). Omit to list what is watched for this session." },
+    id: {
+      type: "string",
+      description: "Shell ID (sh_...) or subagent session ID (ses_...). Omit to list what is watched for this session.",
+    },
     silence: { type: "string", description: 'Stall threshold, e.g. "5m"; "off" disables stall reports.' },
-    loop: { type: "string", enum: ["off", "exact", "shape", "on"], description: 'Commands: what counts as progress besides new bytes. Subagents: "on"/"off", report possible loops.' },
+    loop: {
+      type: "string",
+      enum: ["off", "exact", "shape", "on"],
+      description: 'Commands: what counts as progress besides new bytes. Subagents: "on"/"off", report possible loops.',
+    },
     report: { type: "string", description: 'Interval of unconditional status reports, e.g. "5m"; "off" to stop.' },
     killSilence: { type: "string", description: 'Change or switch "off" a kill-silence limit given at launch.' },
     killRuntime: { type: "string", description: 'Change or switch "off" a kill-runtime limit given at launch.' },
@@ -104,7 +120,9 @@ export default {
       inst.claims = await io.prepareClaims(state.space);
 
       // A command launched with a kill limit gets a guard with an id of its own in front of it.
-      registrations.push(await ctx.shell.hook("create.before", (event) => beforeCreate(state, io, inst, event, randomUUID)));
+      registrations.push(
+        await ctx.shell.hook("create.before", (event) => beforeCreate(state, io, inst, event, randomUUID)),
+      );
 
       registrations.push(
         await ctx.tool.transform((editor) => {
@@ -137,7 +155,9 @@ export default {
         (error) => io.log({ kind: "subscribe-error", error: String(error?.message ?? error) }),
       );
       // Subagents already at work, if the server can tell. Others are found by what they do next.
-      void discoverActive(state, io, inst).catch((error) => io.log({ kind: "active-error", error: String(error?.message ?? error) }));
+      void discoverActive(state, io, inst).catch((error) =>
+        io.log({ kind: "active-error", error: String(error?.message ?? error) }),
+      );
 
       timer = setInterval(() => {
         tick(state, io, inst).catch((error) => io.log({ kind: "tick-error", error: String(error?.stack ?? error) }));

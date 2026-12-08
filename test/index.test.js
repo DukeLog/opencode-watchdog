@@ -79,14 +79,29 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   const ctx = fakeContext({ directory: "/index-1" });
   const cleanup = await plugin.setup(ctx);
   assert.equal(plugin.id, "opencode-watchdog");
-  assert.deepEqual(ctx.hooks.map((hook) => hook.name), ["create.before"]);
+  assert.deepEqual(
+    ctx.hooks.map((hook) => hook.name),
+    ["create.before"],
+  );
   assert.equal(instancesAt("/index-1").length, 1);
   assert.match(sharedState().space, /^[0-9a-f-]{36}$/);
   assert.equal(instancesAt("/index-1")[0].claims, claims());
   assert.ok(existsSync(claims()), "the claims directory is made at setup");
   assert.equal(ctx.streams.length, 1);
-  assert.deepEqual(ctx.streams[0].types, ["shell.created", "shell.exited", "shell.deleted", "session.created", "session.moved", "session.deleted", ...CHILD_EVENTS]);
-  assert.equal(ctx.streams[0].types.some((type) => /delta|streamed|synthetic|durable|status/.test(type)), false, "nothing whose rate is not bounded");
+  assert.deepEqual(ctx.streams[0].types, [
+    "shell.created",
+    "shell.exited",
+    "shell.deleted",
+    "session.created",
+    "session.moved",
+    "session.deleted",
+    ...CHILD_EVENTS,
+  ]);
+  assert.equal(
+    ctx.streams[0].types.some((type) => /delta|streamed|synthetic|durable|status/.test(type)),
+    false,
+    "nothing whose rate is not bounded",
+  );
 
   const [tool] = ctx.tools;
   assert.equal(tool.name, "watchdog");
@@ -97,14 +112,30 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   const [firstParagraph] = tool.description.split("\n\n");
   assert.doesNotMatch(firstParagraph, /\n/);
   assert.ok(firstParagraph.length <= 480, `${firstParagraph.length} characters`);
-  for (const example of ['"# watchdog: report=5m"', '"# watchdog: silence=30m"', '"# watchdog: kill-runtime=2h kill-silence=20m"', '"# watchdog: off"']) {
+  for (const example of [
+    '"# watchdog: report=5m"',
+    '"# watchdog: silence=30m"',
+    '"# watchdog: kill-runtime=2h kill-silence=20m"',
+    '"# watchdog: off"',
+  ]) {
     assert.ok(firstParagraph.includes(example), example);
   }
   assert.match(firstParagraph, /Call with no arguments to list what is watched, or with "id" \(sh_… or ses_…\)/);
   assert.match(firstParagraph, /and your subagents/);
-  assert.match(tool.description, /\n\nSubagents you start are watched from their events[^\n]*loop \("on" or "off"\), snooze and off\./);
-  assert.match(firstParagraph, /a comment line under a first comment naming the job/, "where the line goes, so that lists of commands stay readable");
-  assert.match(tool.description, /\n# nightly build of the docs\n# watchdog: report=10m silence=off\n\.\/build\.sh\n/, "one whole example");
+  assert.match(
+    tool.description,
+    /\n\nSubagents you start are watched from their events[^\n]*loop \("on" or "off"\), snooze and off\./,
+  );
+  assert.match(
+    firstParagraph,
+    /a comment line under a first comment naming the job/,
+    "where the line goes, so that lists of commands stay readable",
+  );
+  assert.match(
+    tool.description,
+    /\n# nightly build of the docs\n# watchdog: report=10m silence=off\n\.\/build\.sh\n/,
+    "one whole example",
+  );
   const listed = await tool.execute({}, { sessionID: "ses_index" });
   assert.match(listed.content, /No shell command or subagent of this session is being watched/);
   await new Promise((resolve) => setImmediate(resolve));
@@ -137,17 +168,35 @@ test("the hook gives every launch of a kill-limited command a guard and a claim 
     const tags = [splitTag(first.command), splitTag(second.command)];
     assert.match(tags[0].tag, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.notEqual(tags[0].tag, tags[1].tag);
-    assert.deepEqual(tags.map((split) => split.command), [text, text]);
-    assert.deepEqual(first.command.split("\n"), ["# watchdog: kill-runtime=2h", `# opencode-watchdog:${tags[0].tag}`, guardLine(), "./job.sh"]);
+    assert.deepEqual(
+      tags.map((split) => split.command),
+      [text, text],
+    );
+    assert.deepEqual(first.command.split("\n"), [
+      "# watchdog: kill-runtime=2h",
+      `# opencode-watchdog:${tags[0].tag}`,
+      guardLine(),
+      "./job.sh",
+    ]);
 
     // A command that opens with a name for itself keeps that name as its first line.
     const named = launch(`# nightly build\n${text}`);
     await run(named);
     const mark = splitTag(named.command);
-    assert.deepEqual(named.command.split("\n"), ["# nightly build", "# watchdog: kill-runtime=2h", `# opencode-watchdog:${mark.tag}`, guardLine(), "./job.sh"]);
+    assert.deepEqual(named.command.split("\n"), [
+      "# nightly build",
+      "# watchdog: kill-runtime=2h",
+      `# opencode-watchdog:${mark.tag}`,
+      guardLine(),
+      "./job.sh",
+    ]);
     assert.equal(mark.command, `# nightly build\n${text}`);
     assert.equal(named.env[CLAIM_ENV], join(claims(), mark.tag));
-    assert.deepEqual(first.env, { PATH: "/bin", [CLAIM_ENV]: join(claims(), tags[0].tag) }, "the claim travels in the environment only");
+    assert.deepEqual(
+      first.env,
+      { PATH: "/bin", [CLAIM_ENV]: join(claims(), tags[0].tag) },
+      "the claim travels in the environment only",
+    );
     assert.equal(second.env[CLAIM_ENV], join(claims(), tags[1].tag));
 
     // The already tagged text launched once more, with the old claim still in the environment (as a
@@ -165,7 +214,8 @@ test("the hook gives every launch of a kill-limited command a guard and a claim 
     await run(unlimited);
     assert.deepEqual(unlimited, launch("# watchdog: report=5m\n./job.sh"));
 
-    for (const split of [...tags, mark, fresh]) assert.equal(sharedState().issued.get(split.tag).claim, join(claims(), split.tag));
+    for (const split of [...tags, mark, fresh])
+      assert.equal(sharedState().issued.get(split.tag).claim, join(claims(), split.tag));
   } finally {
     sharedState().issued.clear();
     await cleanup();
@@ -244,7 +294,14 @@ test("the event stream is reopened when it ends or fails, and dropped on abort",
       },
     },
   };
-  const done = follow(ctx, ["shell.created"], controller.signal, (event) => seen.push(event), (error) => errors.push(error.message), { firstDelay: 1 });
+  const done = follow(
+    ctx,
+    ["shell.created"],
+    controller.signal,
+    (event) => seen.push(event),
+    (error) => errors.push(error.message),
+    { firstDelay: 1 },
+  );
   await keepingAlive(async () => {
     const deadline = Date.now() + 5000;
     while (!seen.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));

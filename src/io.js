@@ -93,7 +93,10 @@ export function createIO({ log: logFile = "", claims = defaultClaims() } = {}) {
      * first, so that removing a claim never stops anything; both files are tried in any case.
      */
     async dropClaim(claim) {
-      const stop = await rm(`${claim}.stop`, { force: true }).then(() => null, (error) => error);
+      const stop = await rm(`${claim}.stop`, { force: true }).then(
+        () => null,
+        (error) => error,
+      );
       await rm(`${claim}.pid`, { force: true });
       if (stop) throw stop;
     },
@@ -106,7 +109,9 @@ export function createIO({ log: logFile = "", claims = defaultClaims() } = {}) {
     log(entry) {
       if (!logFile) return;
       logReady ??= mkdir(dirname(logFile), { recursive: true }).catch(() => {});
-      void logReady.then(() => appendFile(logFile, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`)).catch(() => {});
+      void logReady
+        .then(() => appendFile(logFile, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`))
+        .catch(() => {});
     },
   };
 }
