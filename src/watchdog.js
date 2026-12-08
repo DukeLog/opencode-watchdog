@@ -242,6 +242,13 @@ export function beforeCreate(state, io, inst, event, newTag) {
 export function handleEvent(state, io, event, inst = null) {
   if (waiting(state, io)) return;
   const data = event?.data ?? {};
+  // Every instance gets every event: a session event is taken in once, by its id, before it changes
+  // anything (a late copy from another stream must not take a session back to where it was). Shell
+  // events are not: a newer instance has to see them again to read a command again (see reread).
+  if (SESSION_TYPES.has(event?.type) && typeof event.id === "string") {
+    if (state.seen.has(event.id)) return;
+    remember(state.seen, event.id, SEEN_CAP);
+  }
   switch (event?.type) {
     case "shell.created":
       return onCreated(state, io, data.info, event.location);
@@ -253,9 +260,9 @@ export function handleEvent(state, io, event, inst = null) {
     case "session.archived":
       return forgetChildren(state, data.sessionID);
     case "session.created":
-      return onSessionCreated(state, io, inst, data, event.location);
+      return onSessionCreated(state, io, inst, data, event);
     case "session.moved":
-      return onMoved(state, data);
+      return onMoved(state, data, event.created);
   }
   if (CHILD_TYPES.has(event?.type)) onChildEvent(state, io, inst, event);
 }
@@ -437,6 +444,7 @@ function forgetSession(state, sessionID) {
 // to the instance of the parent's location: its options, its delivery.
 
 const CHILD_TYPES = new Set(CHILD_EVENTS);
+const SESSION_TYPES = new Set([...CHILD_EVENTS, "session.created", "session.moved"]);
 
 /** LRU set: a hit moves the key to the fresh end. */
 function remember(set, key, cap) {
@@ -531,10 +539,13 @@ function takeEvent(state, child, event) {
  * the API shows the location of a session without one, and where a child of it is says nothing about
  * it (children move on their own). The children of the session are owned by the instance there.
  */
-function noteWhere(state, sessionID, at) {
+function noteWhere(state, sessionID, at, created) {
   if (typeof sessionID !== "string" || typeof at?.directory !== "string") return;
-  const where = { dir: at.directory, workspace: at.workspaceID ?? null };
+  const when = Number.isFinite(created) ? created : null;
   const known = state.whereabouts.get(sessionID);
+  // An event made before the one that told the place now: old news, however late it was seen first.
+  if (known && when !== null && known.at !== null && when < known.at) return;
+  const where = { dir: at.directory, workspace: at.workspaceID ?? null, at: when ?? known?.at ?? null };
   state.whereabouts.delete(sessionID);
   state.whereabouts.set(sessionID, where);
   if (state.whereabouts.size > WHEREABOUTS_CAP) state.whereabouts.delete(state.whereabouts.keys().next().value);
@@ -553,11 +564,11 @@ function parentWhere(state, parentID) {
   return where ? { parentDir: where.dir, parentWorkspace: where.workspace } : { parentDir: null, parentWorkspace: undefined };
 }
 
-function onSessionCreated(state, io, inst, data, location) {
+function onSessionCreated(state, io, inst, data, event) {
   const sessionID = data.sessionID;
   if (typeof sessionID !== "string") return;
-  const at = data.location ?? location;
-  noteWhere(state, sessionID, at);
+  const at = data.location ?? event.location;
+  noteWhere(state, sessionID, at, event.created);
   if (typeof data.parentID !== "string") return void remember(state.notChildren, sessionID, NOT_CHILD_CAP);
   if (state.children.has(sessionID) || state.childOff.has(sessionID) || !subagentsWanted(state)) return;
   const child = addChild(state, io, {
@@ -637,7 +648,7 @@ function locateParents({ state, io, inst }) {
   }
 }
 
-function onMoved(state, data) {
+function onMoved(state, data, created) {
   const at = data.location;
   if (typeof data.sessionID !== "string" || typeof at?.directory !== "string") return;
   const moved = state.children.get(data.sessionID);
@@ -646,19 +657,14 @@ function onMoved(state, data) {
     moved.childWorkspace = at.workspaceID ?? null;
   }
   // The owner follows the parent; a child that moves stays with it.
-  noteWhere(state, data.sessionID, at);
+  noteWhere(state, data.sessionID, at, created);
 }
 
 function onChildEvent(state, io, inst, event) {
   const sessionID = event.data?.sessionID;
   // Whose ever event it is, it tells where that session is: maybe the parent of a child.
-  noteWhere(state, sessionID, event.location);
+  noteWhere(state, sessionID, event.location, event.created);
   if (typeof sessionID !== "string" || state.childOff.has(sessionID) || state.notChildren.has(sessionID)) return;
-  // Every instance gets every event: each is taken in once, by its id.
-  if (typeof event.id === "string") {
-    if (state.seen.has(event.id)) return;
-    remember(state.seen, event.id, SEEN_CAP);
-  }
   const child = state.children.get(sessionID);
   if (child) return takeEvent(state, child, event);
   const lookup = state.lookups.get(sessionID);
@@ -1145,7 +1151,7 @@ async function deliver(run) {
   const { state } = run;
   const batches = new Map();
   const batchOf = (sessionID, owner) => {
-    if (!batches.has(sessionID)) batches.set(sessionID, { owner, items: [], children: [] });
+    if (!batches.has(sessionID)) batches.set(sessionID, { owner, first: owner, items: [], children: [] });
     return batches.get(sessionID);
   };
   for (const rec of state.shells.values()) {
@@ -1181,10 +1187,11 @@ async function deliver(run) {
 function delivererOf(state, sessionID, batch) {
   const where = state.whereabouts.get(sessionID);
   const there = where ? ownerOf(state, { dir: where.dir, workspace: where.workspace }) : null;
-  return there ?? batch.children[0]?.owner ?? batch.owner;
+  return there ?? batch.children[0]?.owner ?? batch.first;
 }
 
-async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, items, children }) {
+async function deliverSession({ state, io: tickIO, held }, sessionID, batch) {
+  const { owner, items, children } = batch;
   const io = owner.io ?? tickIO;
   const options = owner.options;
   const book = bookOf(state, sessionID);
@@ -1226,6 +1233,11 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, i
     ...kids.map(async (item) => (item.atWork = await stillAtWork(state, io, owner, item))),
   ]);
   if (!held() || owner.disposed) return;
+  // The session moved meanwhile: its message goes out through the instance of where it is now, with
+  // that one's options, at the next pass. Nothing was counted yet.
+  if (delivererOf(state, sessionID, batch) !== owner) {
+    return void io.log({ kind: "deliverer-changed", sessionID });
+  }
 
   // From here to the send nothing awaits: what is committed is exactly what goes out.
   live = live.filter((item) => current(item) && wanted(item));

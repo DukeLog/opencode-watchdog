@@ -260,7 +260,10 @@ their own.
 A message to a session goes out through the instance of where the session is now, as far as that is
 known, with that instance's `resume` and budget, also when it carries reports about commands the
 session started elsewhere before it moved. Each command and each subagent is still decided on by its
-own owner.
+own owner. A session that moves while its message is being prepared gets it at the next pass, through
+the instance of its new place. Where a session is follows the order in which its events were made:
+every instance receives every event, and a late copy, or an older event seen only now, does not take
+a session back to where it was.
 
 **Before a report goes out** the parent is asked whether it is busy (then the report waits for the end
 of its turn, and is decided again then), archived or gone, and the subagent whether it is still there

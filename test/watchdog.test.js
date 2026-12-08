@@ -1698,7 +1698,7 @@ test("subagent: every instance gets every event; each one counts once, and the i
     both("session.tool.success", { sessionID: "ses_c", assistantMessageID: "msg_1", id: `call_${i}`, content: [] });
   }
   assert.equal(child.series.count, 5);
-  assert.equal(w.state.seen.size, 1 + 1 + 3 + 15);
+  assert.equal(w.state.seen.size, 1 + 1 + 1 + 3 + 15, "its creation, the start of its turn and of its step, three retries, five calls");
 });
 
 test("subagent: time asleep does not count and silence is counted afresh after it; the same without the parent's instance", async () => {
@@ -2424,4 +2424,69 @@ test("after review 2: lookups that were taken back leave nothing waiting behind"
     w.event("session.created", { sessionID: `ses_v${i}`, parentID: "ses_1", agent: "general", title: "t", location: { directory: "/a" } });
   }
   assert.ok(waiting() <= 201, `${waiting()} waiting after creations`);
+});
+
+// --- After review 3 ----------------------------------------------------------------------------------
+
+test("after review 3: a late copy or an older event does not take a parent back to where it was", async () => {
+  const w = world();
+  const a = w.instance("/a");
+  const b = w.instance("/b", { subagents: false });
+  w.session("ses_1");
+  await tick(w.state, w.io, a);
+  const parentCreated = w.event("session.created", { sessionID: "ses_1", agent: "build", title: "p", location: { directory: "/a" } }, { location: { directory: "/a" } });
+  const parentStep = w.event("session.step.started", { sessionID: "ses_1", assistantMessageID: "msg_p1" }, { location: { directory: "/a" } });
+  w.subagent("ses_c");
+  await settle();
+  w.turn("ses_c");
+  const child = w.state.children.get("ses_c");
+  assert.equal(ownerOfChild(w.state, child), a);
+  const moved = { id: "evt_moved", created: 2000, type: "session.moved", data: { sessionID: "ses_1", location: { directory: "/b" }, projectID: "p" } };
+  handleEvent(w.state, w.io, moved, a);
+  assert.equal(ownerOfChild(w.state, child), null, "/b does not watch subagents");
+
+  // The stream of the other instance brings its copies late, in their order: until its copy of the
+  // move arrives, the parent must not be taken back to /a.
+  handleEvent(w.state, w.io, parentCreated, b);
+  handleEvent(w.state, w.io, parentStep, b);
+  assert.deepEqual([child.parentDir, ownerOfChild(w.state, child)], ["/b", null]);
+  await w.run(a, 15.5 * MIN);
+  assert.deepEqual([a.sent.length, b.sent.length], [0, 0]);
+  handleEvent(w.state, w.io, moved, b);
+  assert.equal(child.parentDir, "/b");
+  // An event made before the move, seen for the first time only now, is old news as well.
+  handleEvent(w.state, w.io, { id: "evt_old", created: 1000, type: "session.step.ended", location: { directory: "/a" }, data: { sessionID: "ses_1", assistantMessageID: "msg_p1" } }, b);
+  assert.equal(child.parentDir, "/b");
+  await w.run(a, 30 * MIN);
+  assert.deepEqual([a.sent.length, b.sent.length], [0, 0], "subagents are not watched where the parent is");
+  // A newer one moves it, as it should.
+  handleEvent(w.state, w.io, { id: "evt_new", created: 3000, type: "session.step.started", location: { directory: "/a" }, data: { sessionID: "ses_1", assistantMessageID: "msg_p2" } }, a);
+  assert.equal(child.parentDir, "/a");
+});
+
+test("after review 3: when the session moves while its message is prepared, the message waits for the instance of where it is", async () => {
+  const w = world();
+  const a = w.instance("/a", { resume: false, maxWakes: 1 });
+  const b = w.instance("/b");
+  w.session("ses_1");
+  await tick(w.state, w.io, a);
+  w.event("session.step.started", { sessionID: "ses_1", assistantMessageID: "msg_p1" }, { location: { directory: "/a" } });
+  await settle();
+  w.shell("sh_1", { pid: 100 }); // the session's own command, decided on by /a
+  await w.run(a, 4.5 * MIN);
+  w.getGate = deferred();
+  w.advance(TICK);
+  const running = tick(w.state, w.io, a);
+  await settle();
+  w.event("session.moved", { sessionID: "ses_1", location: { directory: "/b" }, projectID: "p" });
+  w.getGate.resolve();
+  w.getGate = null;
+  await running;
+  assert.deepEqual([a.sent.length, b.sent.length], [0, 0], "nothing went out through /a");
+  assert.equal(w.state.shells.get("sh_1").episode.reports, 0, "and nothing was counted");
+  await w.run(a, TICK);
+  assert.deepEqual([a.sent.length, b.sent.length], [0, 1]);
+  assert.equal(b.sent[0].resume, true);
+  assert.match(b.sent[0].text, /^\[watchdog\] sh_1: no output for 5m/);
+  assert.doesNotMatch(b.sent[0].text, /last of 1 stall reports/);
 });
