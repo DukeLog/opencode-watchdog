@@ -12,7 +12,9 @@ body:
     id: what-happened
     attributes:
       label: What happened, and what did you expect?
-      description: And how to make it happen again, if you know.
+      description: >-
+        Steps to make it happen again, and how long you waited. For a missing or late report: was the session that
+        should get it idle or busy, and did OpenCode restart or the machine sleep meanwhile?
     validations:
       required: true
 
@@ -30,7 +32,9 @@ body:
     id: plugin-version
     attributes:
       label: Plugin version
-      description: "`opencode plugin list` shows it."
+      description: >-
+        `opencode plugin list` shows it. For a local checkout, `git rev-parse HEAD`; if it did not install, the version
+        you asked for.
       placeholder: 0.3.1
     validations:
       required: true
@@ -64,6 +68,7 @@ body:
     id: shell
     attributes:
       label: Shell OpenCode runs commands in
+      description: Not always your terminal's shell. If unsure, ask the agent to run `ps -p $$ -o comm=; :` and pick what it prints.
       options:
         - bash
         - zsh
@@ -73,6 +78,7 @@ body:
         - fish
         - PowerShell or cmd
         - Other
+        - Unknown
 
   - type: textarea
     id: options
@@ -84,9 +90,11 @@ body:
   - type: textarea
     id: command
     attributes:
-      label: The command
-      description: As it was launched, with its `# watchdog:` line if it had one.
-      render: shell
+      label: Launch details
+      description: >-
+        The input and first result of the shell or subagent call, copied from the conversation, with its background and
+        timeout settings and its `# watchdog:` line, if any.
+      render: text
 
   - type: textarea
     id: report
@@ -99,7 +107,9 @@ body:
     id: tool-output
     attributes:
       label: Output of the watchdog tool
-      description: Optional. Ask the agent to call `watchdog` with the id (`sh_…` or `ses_…`) and paste its answer.
+      description: >-
+        Optional. Before restarting anything, ask the agent that launched the command or subagent to call `watchdog`
+        with no arguments, and paste its answer.
       render: text
 
   - type: textarea
@@ -107,7 +117,7 @@ body:
     attributes:
       label: Plugin log
       description: >-
-        Optional. Add `"log": "/absolute/path/watchdog.log"` to the plugin's `options` (`~` is not expanded) and restart
-        OpenCode: the plugin then writes JSON lines there. Paste the lines around the problem, and any `[watchdog]` warnings
-        from the OpenCode server's output.
+        Optional. Add `"log": "/absolute/path/watchdog.log"` to the plugin's `options` (`~` is not expanded), restart
+        OpenCode and make it happen again with a new command or subagent: work started before the restart is not watched.
+        Paste the lines around the problem, and any `[watchdog]` warnings from the OpenCode server's output.
       render: text
