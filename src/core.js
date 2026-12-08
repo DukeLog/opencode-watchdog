@@ -65,7 +65,6 @@ export function createRecord(raw, settings, notes = []) {
     pid: raw.pid,
     file: raw.file,
     command: raw.command ?? "",
-    cwd: raw.cwd ?? "",
     dir: raw.dir,
     workspace: raw.workspace,
     startedWall: raw.startedWall,
