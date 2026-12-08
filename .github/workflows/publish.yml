@@ -11,9 +11,11 @@ on:
 permissions:
   contents: read
 
+# One publish at a time; later releases wait in the queue instead of replacing each other.
 concurrency:
   group: publish
   cancel-in-progress: false
+  queue: max
 
 jobs:
   npm:

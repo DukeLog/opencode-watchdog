@@ -107,10 +107,17 @@ same version from CI.
 
 Publishing uses npm trusted publishing: npmjs.com accepts this workflow of this repository, by its file
 name, and no npm token is stored in GitHub. npm adds a provenance statement (which commit, which
-workflow) to every version. If the workflow file is renamed or moved to another repository, the trusted
-publisher in the package settings on npmjs.com has to be changed with it. The trusted publisher there
-is `DukeLog` / `opencode-watchdog` / `publish.yml`, allowed to run `npm publish`. The first version,
-0.3.0, was published by hand: npm sets a trusted publisher only for a package that already exists.
+workflow) to every version the workflow publishes. The trusted publisher in the package settings on
+npmjs.com is `DukeLog` / `opencode-watchdog` / `publish.yml`, with no environment, allowed to run
+`npm publish`. If the workflow file is renamed or moved to another repository, delete it there and
+create a new one. A new trusted publisher expires unless the workflow publishes with it within two days:
+create one only when a release is about to be made.
+
+The first version, 0.3.0, is published by hand from `main` after this workflow was added, because npm
+sets a trusted publisher only for a package that already exists. Its `src/` is that of the tag
+`v0.3.0`, its README and package metadata are newer, and it has no provenance. Publishing access in the
+package settings is "Require two-factor authentication and disallow tokens"; trusted publishing is not
+affected by it.
 
 A failed publish leaves the GitHub release as it is. When the cause is outside the repository (the
 trusted publisher on npmjs.com, the registry), fix it and re-run the failed job: it builds the same tag.
