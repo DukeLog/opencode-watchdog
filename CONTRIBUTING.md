@@ -18,13 +18,31 @@ npm ci
 | `npm run check` | everything CI checks besides the tests: `lint`, `format:check`, `typecheck` |
 | `npm run lint` | ESLint, correctness rules only; any warning fails |
 | `npm run format` | formats the code with Prettier (`format:check` only checks) |
-| `npm run typecheck` | `tsc --noEmit` over the files that opt in, see below |
+| `npm run typecheck` | `tsc --noEmit` over `src/` and `test/helpers/`, see below |
 | `npm test` | the whole suite, the tests with real shells included |
 | `npm run test:unit` | the tests on fakes only: a few seconds |
 | `npm run test:integration` | the tests with real files, shells and processes (`test/io.test.js`, `test/processes.test.js`) |
 | `npm run test:coverage` | the whole suite with coverage of `src/`; fails below the thresholds in `package.json` |
 
 Before a pull request: `npm run check` and `npm test`.
+
+## Code layout
+
+| file | what is in it | imports |
+|---|---|---|
+| `src/settings.js` | durations, the settings of a command, its `# watchdog:` line, the options of the plugin | |
+| `src/text.js` | text shared by both kinds of report: cleaning and cutting by bytes, the message they go out in; the hash and the LRU set of the records | settings |
+| `src/guard.js` | the tag and guard lines of a kill-limited command | settings |
+| `src/core.js` | a watched command: novelty of its output, the stall schedule, the kill reason, its report texts | settings, text, guard |
+| `src/subagent.js` | a watched subagent: what its events mean, when it is stuck, its report texts | settings, text, core |
+| `src/watchdog.js` | the registry of commands and subagents, the tick, delivery and the tool, behind an injectable `io` | all of the above |
+| `src/io.js` | the real `io`: clocks, output files, the claims of guards, the log | |
+| `src/stream.js` | following the event stream of the server | |
+| `src/index.js` | the plugin entry | watchdog, io, stream |
+
+The modules above `watchdog.js` are pure: no I/O and no clocks. Imports go one way, down this table.
+The tests of a module are in the file of the same name in `test/`; those of `stream.js` are in
+`index.test.js`, and `processes.test.js` checks the process helpers of the tests themselves.
 
 ## The tests with real shells
 
@@ -40,9 +58,16 @@ deadline as well (`test/processes.test.js` checks that). The whole file takes ab
 
 ## Type checks
 
-`npm run typecheck` checks only the files that start with `// @ts-check`: for now `src/io.js`,
-`src/stream.js` and `test/helpers/processes.js`. The rest is not type-checked yet. A file opts in with
-that line and JSDoc types where the inference needs them.
+`npm run typecheck` checks every file of `src/` and `test/helpers/` (`checkJs` in `tsconfig.json`), and
+every one of them also opens with `// @ts-check`, so that an editor checks it too. The test files are
+not type-checked.
+
+The types are JSDoc. A shape is declared with `@typedef` in the module that owns it: `Settings` and
+`Options` in `settings.js`, `CommandRecord` in `core.js`, `Child` and `ServerEvent` in `subagent.js`,
+`IO` in `io.js`, `State` and `Instance` in `watchdog.js`, `PluginContext` in `index.js`. What comes
+from outside (events, sessions, the tool input, `opencode.json`, thrown errors) is `unknown`, or an
+object whose fields are, and is checked where it is read. There is no `@ts-ignore`; a cast
+(`/** @type {…} */ (x)`) says in a comment why it holds.
 
 ## CI
 
@@ -55,7 +80,9 @@ that line and JSDoc types where the inference needs them.
 | `test (Node 24)` | `npm run test:coverage` on Ubuntu; the coverage table is in the job summary |
 
 macOS is not checked on pull requests: its runners can wait in the queue until they are cancelled.
-`.github/workflows/macos.yml` runs the suite on macOS every Monday, and by hand:
+`.github/workflows/macos.yml` runs the suite on macOS every Monday, and by hand. It asks for an Intel
+runner (`macos-15-intel`): jobs for the arm64 ones (`macos-latest`) waited for capacity until they were
+cancelled. By hand:
 
 ```sh
 gh workflow run macos.yml --ref main

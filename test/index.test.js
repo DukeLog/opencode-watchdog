@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import plugin from "../src/index.js";
-import { CHILD_EVENTS, CLAIM_ENV, guardLine, splitTag } from "../src/core.js";
+import { CLAIM_ENV, guardLine, splitTag } from "../src/guard.js";
+import { CHILD_EVENTS } from "../src/subagent.js";
 
 // The plugin keeps the claims of guards under the state directory: give it one of its own here.
 const STATE = mkdtempSync(join(tmpdir(), "watchdog-state-"));

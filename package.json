@@ -36,7 +36,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "npm run lint && npm run format:check && npm run typecheck",
     "test": "node --test test/*.test.js",
-    "test:unit": "node --test test/core.test.js test/index.test.js test/watchdog.test.js",
+    "test:unit": "node --test test/settings.test.js test/text.test.js test/guard.test.js test/core.test.js test/subagent.test.js test/watchdog.test.js test/index.test.js",
     "test:integration": "node --test test/io.test.js test/processes.test.js",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=98 --test-coverage-branches=89 --test-coverage-functions=96 test/*.test.js"
   },

@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLAIM_ENV, LEGACY_CLAIM_ENV, addTag, createRecord, guardLine, parseOptions, splitTag } from "../src/core.js";
+import { parseOptions } from "../src/settings.js";
+import { CLAIM_ENV, LEGACY_CLAIM_ENV, addTag, guardLine, splitTag } from "../src/guard.js";
+import { createRecord } from "../src/core.js";
 import {
-  LEGACY_TOOL_TEXT,
+  OLDER_VERSIONS,
   addInstance,
   beforeCreate,
   createState,
   discoverActive,
   handleEvent,
-  legacyAlive,
+  olderAlive,
   ownerOf,
   ownerOfChild,
   removeInstance,
+  sharedState,
   takeLines,
   tick,
   toolCall,
@@ -1664,7 +1667,8 @@ test("tool: a setting changed while a report is being prepared cancels that repo
 
 // --- An older version alongside ----------------------------------------------------------------------
 
-const LEGACY_KEY = Symbol.for("opencode-shell-watchdog/state-8");
+const [V01, V02] = OLDER_VERSIONS;
+const LEGACY_KEY = V01.key;
 
 /** A command as the hook of 0.1.x launched it: tag line and guard line under the old names. */
 function legacyTagged(command, tag) {
@@ -1676,80 +1680,107 @@ function legacyTagged(command, tag) {
     .replace(guardLine(), () => legacyLine);
 }
 
-test("what counts as a live instance of 0.1.x", () => {
-  const scope = {};
-  assert.equal(legacyAlive(scope), false);
-  scope[LEGACY_KEY] = {};
-  assert.equal(legacyAlive(scope), false);
-  scope[LEGACY_KEY] = { instances: new Set() };
-  assert.equal(legacyAlive(scope), false, "every one of them removed");
-  scope[LEGACY_KEY].instances.add({ disposed: true });
-  assert.equal(legacyAlive(scope), false, "disposed, not yet removed");
-  scope[LEGACY_KEY].instances.add({ disposed: false });
-  assert.equal(legacyAlive(scope), true);
-  for (const odd of [
-    { instances: 5 },
-    { instances: null },
-    {
-      get instances() {
-        throw new Error("odd");
-      },
-    },
-  ]) {
-    scope[LEGACY_KEY] = odd;
-    assert.equal(legacyAlive(scope), false, "a state this version does not understand");
-  }
-});
-
-test("while 0.1.x is alive in the process this version watches nothing, and takes over when it is gone", async () => {
-  const old = { disposed: false };
-  globalThis[LEGACY_KEY] = { instances: new Set([old]) };
+test("the older versions waited for: 0.1.x and 0.2.x, each under the key of its own state", () => {
+  assert.deepEqual(
+    OLDER_VERSIONS.map((older) => [older.name, older.key]),
+    [
+      ["opencode-shell-watchdog 0.1.x", Symbol.for("opencode-shell-watchdog/state-8")],
+      ["opencode-watchdog 0.2.x", Symbol.for("opencode-watchdog/state-1")],
+    ],
+  );
+  // This version keeps its state under a key of its own: it never takes over the state of 0.2.x.
+  const old = { instances: new Set() };
+  globalThis[V02.key] = old;
   try {
-    const w = world();
-    const a = w.instance("/a");
-    w.session("ses_1");
-    assert.equal(w.warnings.length, 1, "said at once, when the instance is added");
-    assert.match(w.warnings[0], /^\[watchdog\] opencode-shell-watchdog 0\.1\.x is loaded in this server too/);
-
-    // A launch is left to the old version, exactly as it comes.
-    const launch = () => ({
-      command: legacyTagged(KILL_COMMAND, FIRST_TAG),
-      shell: "/bin/zsh",
-      env: { [LEGACY_CLAIM_ENV]: "/old/claim" },
-    });
-    const event = launch();
-    beforeCreate(w.state, w.io, a, event, w.newTag);
-    assert.deepEqual(event, launch());
-    assert.equal(w.state.issued.size, 0);
-
-    // Events are ignored, ticks do nothing, the tool says why.
-    w.shell("sh_1", { pid: 100 });
-    assert.equal(w.state.shells.size + w.state.pending.size + w.state.done.size, 0);
-    w.advance(TICK);
-    assert.equal(await tick(w.state, w.io, a), false);
-    await w.run(a, 10 * MIN);
-    assert.equal(a.sent.length, 0);
-    assert.equal(await toolCall(w.state, w.io, a, {}, "ses_1"), LEGACY_TOOL_TEXT);
-    assert.equal(w.warnings.length, 1, "said once");
-    assert.equal(w.logs.filter((entry) => entry.kind === "legacy-waiting").length, 1);
-
-    // The old one is unloaded: this version takes over from the next event and tick on.
-    old.disposed = true;
-    w.shell("sh_2", { pid: 200 });
-    assert.deepEqual([...w.state.shells.keys()], ["sh_2"], "sh_1 was never seen");
-    assert.equal(w.logs.filter((entry) => entry.kind === "legacy-gone").length, 1);
-    await w.run(a, 5.5 * MIN);
-    assert.equal(a.sent.length, 1);
-    assert.match(
-      a.sent[0].text,
-      /^\[watchdog\] sh_2: no output for 5m \(running 5m, pid 200\)/,
-      "the time spent waiting did not count",
-    );
-    assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^sh_2: /);
+    assert.notEqual(sharedState(), old);
+    assert.equal(globalThis[Symbol.for("opencode-watchdog/state-2")], sharedState());
   } finally {
-    delete globalThis[LEGACY_KEY];
+    delete globalThis[V02.key];
   }
 });
+
+for (const older of OLDER_VERSIONS) {
+  test(`what counts as a live instance of ${older.name}`, () => {
+    const scope = {};
+    assert.equal(olderAlive(scope), null);
+    scope[older.key] = {};
+    assert.equal(olderAlive(scope), null);
+    scope[older.key] = { instances: new Set() };
+    assert.equal(olderAlive(scope), null, "every one of them removed");
+    scope[older.key].instances.add({ disposed: true });
+    assert.equal(olderAlive(scope), null, "disposed, not yet removed");
+    scope[older.key].instances.add({ disposed: false });
+    assert.equal(olderAlive(scope), older);
+    for (const odd of [
+      { instances: 5 },
+      { instances: null },
+      {
+        get instances() {
+          throw new Error("odd");
+        },
+      },
+    ]) {
+      scope[older.key] = odd;
+      assert.equal(olderAlive(scope), null, "a state this version does not understand");
+    }
+  });
+
+  test(`while ${older.name} is alive in the process this version watches nothing, and takes over when it is gone`, async () => {
+    const old = { disposed: false };
+    globalThis[older.key] = { instances: new Set([old]) };
+    try {
+      const w = world();
+      const a = w.instance("/a");
+      w.session("ses_1");
+      assert.deepEqual(w.warnings, [older.warning], "said at once, when the instance is added");
+      assert.ok(w.warnings[0].startsWith(`[watchdog] ${older.name} is loaded in this server too;`));
+
+      // A launch is left to the old version, exactly as its hook made it.
+      const launch = () =>
+        older === V01
+          ? {
+              command: legacyTagged(KILL_COMMAND, FIRST_TAG),
+              shell: "/bin/zsh",
+              env: { [LEGACY_CLAIM_ENV]: "/old/claim" },
+            }
+          : { command: addTag(KILL_COMMAND, FIRST_TAG), shell: "/bin/zsh", env: { [CLAIM_ENV]: "/old/claim" } };
+      const event = launch();
+      beforeCreate(w.state, w.io, a, event, w.newTag);
+      assert.deepEqual(event, launch());
+      assert.equal(w.state.issued.size, 0);
+
+      // Events are ignored, ticks do nothing, the tool says why.
+      w.shell("sh_1", { pid: 100 });
+      assert.equal(w.state.shells.size + w.state.pending.size + w.state.done.size, 0);
+      w.advance(TICK);
+      assert.equal(await tick(w.state, w.io, a), false);
+      await w.run(a, 10 * MIN);
+      assert.equal(a.sent.length, 0);
+      assert.equal(await toolCall(w.state, w.io, a, {}, "ses_1"), older.tool);
+      assert.equal(w.warnings.length, 1, "said once");
+      assert.deepEqual(
+        w.logs.filter((entry) => entry.kind === "legacy-waiting"),
+        [{ kind: "legacy-waiting", version: older.name }],
+      );
+
+      // The old one is unloaded: this version takes over from the next event and tick on.
+      old.disposed = true;
+      w.shell("sh_2", { pid: 200 });
+      assert.deepEqual([...w.state.shells.keys()], ["sh_2"], "sh_1 was never seen");
+      assert.equal(w.logs.filter((entry) => entry.kind === "legacy-gone").length, 1);
+      await w.run(a, 5.5 * MIN);
+      assert.equal(a.sent.length, 1);
+      assert.match(
+        a.sent[0].text,
+        /^\[watchdog\] sh_2: no output for 5m \(running 5m, pid 200\)/,
+        "the time spent waiting did not count",
+      );
+      assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^sh_2: /);
+    } finally {
+      delete globalThis[older.key];
+    }
+  });
+}
 
 test("what 0.1.x put into a launch is taken out, in the text and in the environment", async () => {
   const { w, a } = await started();
@@ -2165,7 +2196,7 @@ test("subagent: a busy parent gets the report when it is idle; a parent that is 
   await w.run(a, 60 * MIN);
   assert.equal(a.sent.length, 1);
 
-  // Archived: kept, but nothing is sent while it is (see "after review 5"). Answered "not found"
+  // Archived: kept, but nothing is sent while it is (see "Archived sessions" below). Answered "not found"
   // twice: forgotten.
   const archived = await withChild();
   archived.w.sessions.get("ses_1").time.archived = 5;
@@ -2205,7 +2236,7 @@ test("subagent: the instance of the parent's location owns it, wherever the suba
   w.turn("ses_c");
   const child = w.state.children.get("ses_c");
   w.event("session.moved", { sessionID: "ses_c", location: { directory: "/b" }, projectID: "p" });
-  assert.deepEqual([child.childDir, ownerOfChild(w.state, child)], ["/b", a]);
+  assert.deepEqual([w.state.whereabouts.get("ses_c")?.dir, ownerOfChild(w.state, child)], ["/b", a]);
   await w.run(a, 15 * MIN);
   assert.deepEqual([a.sent.length, b.sent.length], [1, 0]);
 
@@ -2412,9 +2443,9 @@ test("subagent: subagents: false leaves them alone, and nothing is asked about t
   assert.equal(a.sent.length, 0);
 });
 
-// --- After review 1 ----------------------------------------------------------------------------------
+// --- Reports that do not fit, races with the server, discovery ---------------------------------------
 
-test("after review 1: a report counts only when it went out; what did not fit comes next, first", async () => {
+test("a report counts only when it went out; what did not fit comes next, first", async () => {
   const { w, a } = await started({ maxWakes: 0, maxReports: 1 });
   for (let i = 0; i < 30; i++) w.subagent(`ses_c${i}`, { agent: "a".repeat(60), title: "я".repeat(300) });
   await settle();
@@ -2442,7 +2473,7 @@ test("after review 1: a report counts only when it went out; what did not fit co
   assert.ok(a.sent.length > 2, "in several messages");
 });
 
-test("after review 1: a late answer that a subagent is idle does not end a turn that started meanwhile", async () => {
+test("subagent: a late answer that it is idle does not end a turn that started meanwhile", async () => {
   const { w, a } = await withChild();
   w.step("ses_c", "msg_1");
   await w.run(a, 14.5 * MIN);
@@ -2466,7 +2497,7 @@ test("after review 1: a late answer that a subagent is idle does not end a turn 
   assert.match(a.sent[0].text, /Last activity: shell "make build" started 15m ago/);
 });
 
-test("after review 1: among instances of one directory, the one of the parent's workspace owns the subagent", async () => {
+test("subagent: among instances of one directory, the one of the parent's workspace owns it", async () => {
   const w = world();
   const wsA = w.instance("/a", {}, "ws_A");
   const wsB = w.instance("/a", { subagents: false }, "ws_B");
@@ -2495,7 +2526,7 @@ test("after review 1: among instances of one directory, the one of the parent's 
   assert.equal(ownerOfChild(v.state, v.state.children.get("ses_c")), first);
 });
 
-test("after review 1: a parent that could not be asked is asked again; until then nobody owns the subagent", async () => {
+test("subagent: a parent that could not be asked is asked again; until then nobody owns the subagent", async () => {
   const w = world();
   const p = w.instance("/p");
   const c = w.instance("/c");
@@ -2533,7 +2564,7 @@ test("after review 1: a parent that could not be asked is asked again; until the
   assert.equal(found.parentDir, "/p");
 });
 
-test("after review 1: a parent that moves while its report is prepared is reported by its new owner only", async () => {
+test("subagent: a parent that moves while its report is prepared is reported by its new owner only", async () => {
   const w = world();
   const a = w.instance("/a");
   const b = w.instance("/b", { subagentSilence: "1h" });
@@ -2556,7 +2587,7 @@ test("after review 1: a parent that moves while its report is prepared is report
   assert.deepEqual([a.sent.length, b.sent.length], [0, 0], "the new owner's silence is an hour");
 });
 
-test("after review 1: a pass that is running when 0.1.x appears sends and stops nothing more", async () => {
+test("a pass that is running when 0.1.x appears sends and stops nothing more", async () => {
   const { w, a } = await started();
   w.shell("sh_1", { pid: 100 });
   await w.run(a, 4.5 * MIN);
@@ -2595,7 +2626,7 @@ test("after review 1: a pass that is running when 0.1.x appears sends and stops 
   }
 });
 
-test("after review 1: discovery is bounded: a few lookups at a time, a bounded number waiting", async () => {
+test("subagent: discovery is bounded: a few lookups at a time, a bounded number waiting", async () => {
   const { w, a } = await started();
   let inFlight = 0;
   let most = 0;
@@ -2626,7 +2657,7 @@ test("after review 1: discovery is bounded: a few lookups at a time, a bounded n
   assert.equal(w.state.children.get("ses_c")?.phase, "running");
 });
 
-// --- After review 2 ----------------------------------------------------------------------------------
+// --- Where a parent is -------------------------------------------------------------------------------
 
 /** Holds every session lookup of an instance until released, and counts how many wait at once. */
 function holdLookups(inst, { fail = false } = {}) {
@@ -2651,7 +2682,7 @@ const drain = async () => {
   for (let i = 0; i < 30; i++) await settle();
 };
 
-test("after review 2: a parent's message goes out through the instance of where the parent is now", async () => {
+test("subagent: a parent's message goes out through the instance of where the parent is now", async () => {
   const w = world();
   const a = w.instance("/a", { resume: false, maxWakes: 1 });
   const b = w.instance("/b");
@@ -2670,7 +2701,7 @@ test("after review 2: a parent's message goes out through the instance of where 
   assert.doesNotMatch(b.sent[0].text, /last of 1 stall reports/, "and its budget");
 });
 
-test("after review 2: the workspace of a parent is taken only from what is known of the parent itself", async () => {
+test("subagent: the workspace of a parent is taken only from what is known of the parent itself", async () => {
   // Created in ws_A, moved to ws_B before its parent was found: ws_B is not taken for the parent's.
   const w = world();
   const wsA = w.instance("/a", {}, "ws_A");
@@ -2714,7 +2745,7 @@ test("after review 2: the workspace of a parent is taken only from what is known
   assert.equal(ownerOfChild(v.state, v.state.children.get("ses_e")), vA);
 });
 
-test("after review 2: looking for parents keeps to the same limits, once per parent", async () => {
+test("subagent: looking for parents keeps to the same limits, once per parent", async () => {
   const { w, a } = await started();
   const hold = holdLookups(a);
   for (let i = 0; i < 3000; i++) {
@@ -2756,7 +2787,7 @@ test("after review 2: looking for parents keeps to the same limits, once per par
   assert.ok(failing.asked.length > 100, "they were asked again");
 });
 
-test("after review 2: lookups that were taken back leave nothing waiting behind", async () => {
+test("subagent: lookups that were taken back leave nothing waiting behind", async () => {
   const { w, a } = await started();
   holdLookups(a); // never answered here
   const waiting = () => w.state.lookupQueue.length ?? w.state.lookupQueue.size;
@@ -2778,9 +2809,9 @@ test("after review 2: lookups that were taken back leave nothing waiting behind"
   assert.ok(waiting() <= 201, `${waiting()} waiting after creations`);
 });
 
-// --- After review 3 ----------------------------------------------------------------------------------
+// --- Late events, moves while a message is prepared --------------------------------------------------
 
-test("after review 3: a late copy or an older event does not take a parent back to where it was", async () => {
+test("subagent: a late copy or an older event does not take a parent back to where it was", async () => {
   const w = world();
   const a = w.instance("/a");
   const b = w.instance("/b", { subagents: false });
@@ -2851,7 +2882,7 @@ test("after review 3: a late copy or an older event does not take a parent back 
   assert.equal(child.parentDir, "/a");
 });
 
-test("after review 3: when the session moves while its message is prepared, the message waits for the instance of where it is", async () => {
+test("when the session moves while its message is prepared, the message waits for the instance of where it is", async () => {
   const w = world();
   const a = w.instance("/a", { resume: false, maxWakes: 1 });
   const b = w.instance("/b");
@@ -2882,12 +2913,12 @@ test("after review 3: when the session moves while its message is prepared, the 
   assert.doesNotMatch(b.sent[0].text, /last of 1 stall reports/);
 });
 
-// --- After review 5 ----------------------------------------------------------------------------------
+// --- Archived sessions -------------------------------------------------------------------------------
 //
 // Whether a session is archived is not kept: it is read from the server when a report is about to go
 // out, about the parent and about the subagent, and an archived one gets nothing, counted nowhere.
 
-test("after review 5: no report about a subagent goes out while its parent is archived, nor counts; restored, it does", async () => {
+test("subagent: no report goes out while its parent is archived, nor counts; restored, it does", async () => {
   const { w, a, child } = await withChild({ maxWakes: 1 });
   w.step("ses_c", "msg_1");
   const parent = w.sessions.get("ses_1");
@@ -2906,7 +2937,7 @@ test("after review 5: no report about a subagent goes out while its parent is ar
   assert.match(a.sent[0].text, /last of 1 stall reports/, "the budget was whole");
 });
 
-test("after review 5: no report about an archived subagent goes out; it is not forgotten", async () => {
+test("subagent: no report about an archived subagent goes out; it is not forgotten", async () => {
   const { w, a, child } = await withChild();
   w.step("ses_c", "msg_1");
   w.sessions.get("ses_c").time.archived = 5;
@@ -2917,7 +2948,7 @@ test("after review 5: no report about an archived subagent goes out; it is not f
   assert.equal(a.sent.length, 1);
 });
 
-test("after review 5: an old answer that the parent was archived holds nothing back once it is restored", async () => {
+test("subagent: an old answer that the parent was archived holds nothing back once it is restored", async () => {
   // The lookup of the parent answers with what it was while a restoring went on.
   const w = world();
   const a = w.instance("/a");
@@ -2936,7 +2967,7 @@ test("after review 5: an old answer that the parent was archived holds nothing b
   assert.equal(a.sent.length, 1, "the subagent is watched and reported");
 });
 
-test("after review 5: a parent or a subagent archived while the report is prepared gets nothing, and nothing is counted", async () => {
+test("subagent: a parent or a subagent archived while the report is prepared gets nothing, and nothing is counted", async () => {
   for (const archive of ["ses_1", "ses_c"]) {
     const { w, a, child } = await withChild();
     w.step("ses_c", "msg_1");

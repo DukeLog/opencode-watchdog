@@ -18,9 +18,28 @@ export function defaultClaims(env = process.env) {
 /** @typedef {NodeJS.ErrnoException | null | undefined} MaybeErrno */
 
 /**
+ * Everything the watchdog does to the outside world. Times are milliseconds; tests use a fake one.
+ * @typedef {object} IO
+ * @property {string} platform
+ * @property {() => number} mono a monotonic clock
+ * @property {() => number} wall the time of day
+ * @property {(file: string) => Promise<{ size: number, ino: number }>} stat
+ * @property {(file: string, start: number, length: number) => Promise<Buffer>} read
+ * @property {(pid: number) => boolean} alive
+ * @property {(space: string) => Promise<string | null>} prepareClaims
+ * @property {(claim: string) => Promise<string | null>} readClaim
+ * @property {(claim: string) => Promise<void>} requestStop
+ * @property {(claim: string) => Promise<void>} cancelStop
+ * @property {(claim: string) => Promise<void>} dropClaim
+ * @property {(text: string) => void} warn
+ * @property {(entry: Record<string, unknown>) => Promise<void> | void} log
+ */
+
+/**
  * log: path of a JSON-lines log file, or "" for none.
  * claims: the directory under which every server keeps the claims of its own guards.
  * @param {{ log?: string, claims?: string }} [where]
+ * @returns {IO}
  */
 export function createIO({ log: logFile = "", claims = defaultClaims() } = {}) {
   /** @type {Promise<unknown> | undefined} */

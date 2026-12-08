@@ -461,6 +461,11 @@ Commands that are running stay watched with the limits they have. Restart OpenCo
 you can: until then, instances of the old and the new version may be loaded side by side, and the
 settings and kill limits a running command was launched with are not guaranteed to be the ones in force.
 
+An update that changes how the watchdog keeps its state (0.2 to 0.3 is one) is different: while the old
+version is still loaded, the new one watches nothing and says so once in the server log, so nothing is
+reported twice. It takes over as soon as the old one is gone; commands started before that are not
+watched, as after a restart.
+
 <details>
 <summary>Moving from opencode-shell-watchdog 0.1.x</summary>
 
@@ -471,13 +476,13 @@ in `opencode.json` with the new one (do not add a second) and restart OpenCode.
 - Reports start with `[watchdog]` instead of `[shell-watchdog]`. The tool is still `watchdog`, and
   the `# watchdog:` line of a command is unchanged.
 - While 0.1.x is still loaded in the same server (the old entry is still there, or the server has not
-  been restarted yet), 0.2 watches nothing and says so once in the server log and in its own log. It
-  takes over as soon as the old one is gone; it never reports what the old one reports.
-- Commands started before that are not watched by 0.2, as after any restart. Their guards and claim
-  files may remain, but a guard does not count time itself: once 0.1.x stops watching those commands,
-  no new automatic stop is requested (a stop already requested may still complete). The claims stay in
-  `$XDG_STATE_HOME/opencode-shell-watchdog/claims`; that directory can be deleted while OpenCode is not
-  running.
+  been restarted yet), opencode-watchdog watches nothing and says so once in the server log and in its
+  own log. It takes over as soon as the old one is gone; it never reports what the old one reports.
+- Commands started before that are not watched by opencode-watchdog, as after any restart. Their guards
+  and claim files may remain, but a guard does not count time itself: once 0.1.x stops watching those
+  commands, no new automatic stop is requested (a stop already requested may still complete). The claims
+  stay in `$XDG_STATE_HOME/opencode-shell-watchdog/claims`; that directory can be deleted while OpenCode
+  is not running.
 - The tag lines and the claim variable of 0.1.x (`# shell-watchdog:…`, `SHELL_WATCHDOG_CLAIM`) are
   removed from a command like the new ones: an id is never taken from input.
 
@@ -495,11 +500,18 @@ What else there is, what CI checks and what the tests need from the machine: [CO
 
 | file | what is in it |
 |---|---|
-| `src/core.js` | the logic without I/O: settings, novelty of output, report schedule, texts, the guard line, what the events of a subagent mean |
+| `src/settings.js` | durations, the settings of a command and its `# watchdog:` line, the plugin options |
+| `src/text.js` | text shared by the reports: cleaning, cutting by bytes, the message they go out in |
+| `src/guard.js` | the tag and guard lines of a kill-limited command |
+| `src/core.js` | a watched command: novelty of its output, stall schedule, kill reason, report texts |
+| `src/subagent.js` | a watched subagent: what its events mean, when it is stuck, report texts |
 | `src/watchdog.js` | registry of commands and subagents, tick, delivery and the tool, behind an injectable `io` |
 | `src/io.js` | the real `io`: clocks, output files, the claims of guards, log |
 | `src/stream.js` | following the server's event stream |
 | `src/index.js` | the plugin entry |
+
+Everything above `watchdog.js` is pure logic, without I/O or clocks. All of `src/` is type-checked
+(JSDoc, `npm run typecheck`).
 
 The tests drive the logic with a fake clock, fake files, fake processes and fake server events, and run
 the guard for real in every supported shell found on the machine: that a guarded command behaves like

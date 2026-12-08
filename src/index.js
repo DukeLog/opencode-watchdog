@@ -1,3 +1,4 @@
+// @ts-check
 // opencode-watchdog — OpenCode V2 server plugin.
 //
 // A shell command left running in the background wakes its session only when it exits, and a subagent
@@ -7,19 +8,47 @@
 // unless a kill limit was given for that command when it was launched, and no subagent is interrupted.
 
 import { randomUUID } from "node:crypto";
-import { CHILD_EVENTS, parseOptions } from "./core.js";
+import { parseOptions } from "./settings.js";
+import { CHILD_EVENTS } from "./subagent.js";
 import { createIO } from "./io.js";
 import { follow } from "./stream.js";
 import {
   addInstance,
   beforeCreate,
   discoverActive,
+  errorText,
   handleEvent,
   removeInstance,
   sharedState,
   tick,
   toolCall,
 } from "./watchdog.js";
+
+/** @typedef {import("./watchdog.js").Instance} Instance */
+
+/** @typedef {{ dispose?: () => unknown } | null | undefined} Registration what the server gives back for a hook or a tool */
+
+/**
+ * The tool as it is registered.
+ * @typedef {object} ToolSpec
+ * @property {string} name
+ * @property {string} description
+ * @property {object} input JSON schema of its arguments
+ * @property {{ pinned: boolean }} options
+ * @property {(input: unknown, context: { sessionID: string }) => Promise<{ content: string }>} execute
+ */
+
+/**
+ * The plugin context, as far as this plugin uses it.
+ * @typedef {object} PluginContext
+ * @property {unknown} [options] the entry of the plugin in opencode.json: checked by parseOptions
+ * @property {{ directory?: string, workspaceID?: string }} [location]
+ * @property {{ version?: unknown }} [app]
+ * @property {{ hook(name: "create.before", run: (event: Parameters<typeof beforeCreate>[3]) => void): Promise<Registration> }} shell
+ * @property {{ transform(edit: (editor: { add(tool: ToolSpec): void }) => void): Promise<Registration> }} tool
+ * @property {import("./watchdog.js").Context["session"]} session
+ * @property {import("./stream.js").EventSource<import("./subagent.js").ServerEvent>["event"]} event
+ */
 
 // Text, reasoning and tool-input deltas are not wanted: their rate is not bounded, and they tell
 // nothing that a step or a call does not.
@@ -81,12 +110,14 @@ const TOOL_INPUT = {
 export default {
   id: "opencode-watchdog",
 
+  /** @param {PluginContext} ctx */
   async setup(ctx) {
     const { options, settings, errors } = parseOptions(ctx.options);
     const io = createIO({ log: options.log });
     for (const error of errors) io.warn(`[watchdog] option ignored: ${error}`);
 
     const state = sharedState();
+    /** @type {Instance} */
     const inst = {
       ctx,
       io,
@@ -98,7 +129,9 @@ export default {
       disposed: false,
     };
     const controller = new AbortController();
+    /** @type {Registration[]} */
     const registrations = [];
+    /** @type {NodeJS.Timeout | undefined} */
     let timer;
 
     const cleanup = async () => {
@@ -149,15 +182,13 @@ export default {
           try {
             handleEvent(state, io, event, inst);
           } catch (error) {
-            io.log({ kind: "event-error", type: event?.type, error: String(error?.message ?? error) });
+            io.log({ kind: "event-error", type: event?.type, error: errorText(error) });
           }
         },
-        (error) => io.log({ kind: "subscribe-error", error: String(error?.message ?? error) }),
+        (error) => io.log({ kind: "subscribe-error", error: errorText(error) }),
       );
       // Subagents already at work, if the server can tell. Others are found by what they do next.
-      void discoverActive(state, io, inst).catch((error) =>
-        io.log({ kind: "active-error", error: String(error?.message ?? error) }),
-      );
+      void discoverActive(state, io, inst).catch((error) => io.log({ kind: "active-error", error: errorText(error) }));
 
       timer = setInterval(() => {
         tick(state, io, inst).catch((error) => io.log({ kind: "tick-error", error: String(error?.stack ?? error) }));
