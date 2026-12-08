@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/DukeLog/opencode-watchdog/security/advisories/new
+    about: Privately, not as a public issue. See SECURITY.md.

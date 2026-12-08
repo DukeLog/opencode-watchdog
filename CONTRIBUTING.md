@@ -3,6 +3,12 @@
 The plugin has no runtime dependencies. The tools below are dev dependencies only, pinned by
 `package-lock.json`.
 
+## Issues
+
+Bugs and feature requests go through the [issue forms](https://github.com/DukeLog/opencode-watchdog/issues/new/choose).
+A security problem is reported privately, as [SECURITY.md](SECURITY.md) says, never in a public issue.
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Setup
 
 Node 20 or newer (coverage needs Node 22.8 or newer; CI checks with Node 24).
