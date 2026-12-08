@@ -38,7 +38,7 @@
     "test": "node --test test/*.test.js",
     "test:unit": "node --test test/core.test.js test/index.test.js test/watchdog.test.js",
     "test:integration": "node --test test/io.test.js",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**' test/*.test.js"
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=98 --test-coverage-branches=89 --test-coverage-functions=96 test/*.test.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
