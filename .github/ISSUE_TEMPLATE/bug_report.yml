@@ -117,7 +117,7 @@ body:
     attributes:
       label: Plugin log
       description: >-
-        Optional. Add `"log": "/absolute/path/watchdog.log"` to the plugin's `options` (`~` is not expanded), restart
-        OpenCode and make it happen again with a new command or subagent: work started before the restart is not watched.
-        Paste the lines around the problem, and any `[watchdog]` warnings from the OpenCode server's output.
+        Optional. Add `"log": "/absolute/path/watchdog.log"` to the plugin's `options` (`~` is not expanded), restart the
+        OpenCode server, and make it happen again with a new command or subagent. Paste the lines around the problem and
+        any `[watchdog]` warnings from the server's output.
       render: text
