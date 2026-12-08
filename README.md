@@ -252,9 +252,15 @@ elsewhere, that stays so; if the parent is moved, the instance of its new locati
 that was being prepared by the old one is dropped). Without an instance there, or while the parent's
 location is not known because the server could not be asked (it is asked again, at most every five
 minutes), the subagent is not watched, and its silence is counted from when it is. The API shows the
-location of a session without its workspace: the workspace is taken from the subagent's own location
-when that is in the parent's directory, and otherwise any instance of that directory that watches
-subagents will do.
+location of a session without its workspace. The workspace of the parent is known only from what the
+parent itself does: its own events and its moves. Until then any instance of the parent's directory
+that watches subagents will do; where the subagent is says nothing about it, since subagents move on
+their own.
+
+A message to a session goes out through the instance of where the session is now, as far as that is
+known, with that instance's `resume` and budget, also when it carries reports about commands the
+session started elsewhere before it moved. Each command and each subagent is still decided on by its
+own owner.
 
 **Before a report goes out** the parent is asked whether it is busy (then the report waits for the end
 of its turn, and is decided again then), archived or gone, and the subagent whether it is still there
@@ -265,9 +271,11 @@ is not reported. Progress that arrives while a report is being prepared takes it
 the plugin was loaded, or while the event stream was down, is found by the first event of its work: its
 session is looked up once, and its events wait in order until the answer is in (the first hundred of
 them). A few sessions are looked up at a time and a couple of hundred may wait; beyond that a session
-is looked up at a later event of its own. A session without a parent is remembered as such and not
-asked about again. At startup the plugin also asks the server for
-the sessions at work, where the plugin client offers that.
+is looked up at a later event of its own. Where a parent is is asked once, however many of its
+subagents wait for it, in the same queue and within the same limits; a lookup that is no longer
+needed (the session was deleted, created meanwhile, or dropped) leaves the queue at once. A session
+without a parent is remembered as such and not asked about again. At startup the plugin also asks the
+server for the sessions at work, where the plugin client offers that.
 
 ## Kill
 

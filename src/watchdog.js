@@ -85,6 +85,7 @@ const LOOKUP_CAP = 200; // sessions being looked up or waiting for it
 const LOOKUP_CONCURRENCY = 4;
 const LOCATE_FIRST = 30_000;
 const LOCATE_MAX = 5 * 60_000;
+const WHEREABOUTS_CAP = 2000;
 const CHILD_IDLE_TTL = 6 * 60 * 60_000;
 const CHILDREN_CAP = 1000;
 
@@ -92,8 +93,11 @@ export function createState() {
   return {
     children: new Map(), // sessionID -> record of a watched subagent
     lookups: new Map(), // sessionID -> { events, phase, inst, started }: is this session a subagent? Being asked.
-    lookupQueue: [], // sessionIDs whose lookup waits for a free slot
+    locating: new Map(), // parentID -> { inst, started }: where is this parent? Being asked.
+    parentRetry: new Map(), // parentID -> { tries, at }: a parent that could not be asked, when to ask again
+    lookupQueue: new Set(), // "s:<sessionID>" and "p:<parentID>": lookups waiting for a free slot, in order
     lookupsRunning: 0,
+    whereabouts: new Map(), // sessionID -> { dir, workspace }: where its own events and moves say it is (LRU)
     lookupFailed: new Map(), // sessionID -> mono: a lookup that failed, not tried again for a while
     notChildren: new Set(), // sessions that are no subagent to watch (LRU)
     childOff: new Set(), // subagents their parent stopped watching, until the server restarts
@@ -465,12 +469,6 @@ export function ownerOfChild(state, child) {
   return owner;
 }
 
-/**
- * The workspace of a parent in this directory, as far as it is known: a subagent starts where its
- * parent is, so the child's own workspace, if it is known and in that directory. undefined: not known.
- */
-const workspaceIn = (child, directory) => (child.childDir === directory ? child.childWorkspace : undefined);
-
 function addChild(state, io, raw) {
   const owner = ownerOfChild(state, raw);
   const child = createChild(raw, childSettings(owner?.options));
@@ -480,19 +478,38 @@ function addChild(state, io, raw) {
   child.missing = 0;
   child.paused = false;
   child.seq = 0;
-  child.locating = false;
-  child.locateTries = 0;
-  child.locateAt = 0;
   state.children.set(child.id, child);
   // The oldest one goes; if it acts again, it is found again.
-  if (state.children.size > CHILDREN_CAP) state.children.delete(state.children.keys().next().value);
+  if (state.children.size > CHILDREN_CAP) dropChild(state, state.children.keys().next().value);
   (owner?.io ?? io).log({ kind: "subagent", id: child.id, parentID: child.parentID, phase: child.phase });
   return child;
 }
 
-function forgetChild(state, sessionID) {
+/** Takes a child out of the registry. A parent that nobody waits to locate any more is not asked about. */
+function dropChild(state, sessionID) {
+  const child = state.children.get(sessionID);
   state.children.delete(sessionID);
+  if (child) unneeded(state, child.parentID);
+}
+
+function unneeded(state, parentID) {
+  for (const child of state.children.values()) if (child.parentID === parentID && child.parentDir === null) return;
+  const job = state.locating.get(parentID);
+  if (job && !job.started) {
+    state.locating.delete(parentID);
+    state.lookupQueue.delete(`p:${parentID}`);
+  }
+  state.parentRetry.delete(parentID);
+}
+
+function cancelLookup(state, sessionID) {
   state.lookups.delete(sessionID);
+  state.lookupQueue.delete(`s:${sessionID}`);
+}
+
+function forgetChild(state, sessionID) {
+  dropChild(state, sessionID);
+  cancelLookup(state, sessionID);
   remember(state.notChildren, sessionID, NOT_CHILD_CAP);
 }
 
@@ -509,12 +526,40 @@ function takeEvent(state, child, event) {
   applyChildEvent(child, event);
 }
 
+/**
+ * Where a session is, as its own events and its moves say. This is the only source of its workspace:
+ * the API shows the location of a session without one, and where a child of it is says nothing about
+ * it (children move on their own). The children of the session are owned by the instance there.
+ */
+function noteWhere(state, sessionID, at) {
+  if (typeof sessionID !== "string" || typeof at?.directory !== "string") return;
+  const where = { dir: at.directory, workspace: at.workspaceID ?? null };
+  const known = state.whereabouts.get(sessionID);
+  state.whereabouts.delete(sessionID);
+  state.whereabouts.set(sessionID, where);
+  if (state.whereabouts.size > WHEREABOUTS_CAP) state.whereabouts.delete(state.whereabouts.keys().next().value);
+  if (known && known.dir === where.dir && known.workspace === where.workspace) return;
+  for (const child of state.children.values()) {
+    if (child.parentID !== sessionID) continue;
+    child.parentDir = where.dir;
+    child.parentWorkspace = where.workspace;
+  }
+  unneeded(state, sessionID);
+}
+
+/** Where a child's parent is known to be, from the parent's own events: { parentDir, parentWorkspace }. */
+function parentWhere(state, parentID) {
+  const where = state.whereabouts.get(parentID);
+  return where ? { parentDir: where.dir, parentWorkspace: where.workspace } : { parentDir: null, parentWorkspace: undefined };
+}
+
 function onSessionCreated(state, io, inst, data, location) {
   const sessionID = data.sessionID;
   if (typeof sessionID !== "string") return;
+  const at = data.location ?? location;
+  noteWhere(state, sessionID, at);
   if (typeof data.parentID !== "string") return void remember(state.notChildren, sessionID, NOT_CHILD_CAP);
   if (state.children.has(sessionID) || state.childOff.has(sessionID) || !subagentsWanted(state)) return;
-  const at = data.location ?? location;
   const child = addChild(state, io, {
     id: sessionID,
     parentID: data.parentID,
@@ -522,75 +567,92 @@ function onSessionCreated(state, io, inst, data, location) {
     title: data.title,
     childDir: at?.directory ?? null,
     childWorkspace: at ? (at.workspaceID ?? null) : undefined,
-    parentDir: null,
+    ...parentWhere(state, data.parentID),
     phase: "idle",
   });
   // Events that came while the session was being looked up are its first ones.
   const lookup = state.lookups.get(sessionID);
-  state.lookups.delete(sessionID);
+  cancelLookup(state, sessionID);
   for (const event of lookup?.events ?? []) takeEvent(state, child, event);
-  const via = anyInstance(state, inst);
-  if (via) void locateParent(state, io, via, child);
+  if (child.parentDir === null) requestParent(state, io, inst, child.parentID);
 }
 
 /**
- * Where the parent is decides who owns the child. Until that is known nobody owns it and its time
- * stands still; a parent that could not be asked is asked again, less and less often (see tick).
+ * Where is this parent? That decides who owns its children; until it is known nobody does and their
+ * time stands still. One request per parent, however many children wait for it, in the same queue
+ * as the lookups of sessions.
  */
-async function locateParent(state, io, inst, child) {
-  child.locating = true;
+function requestParent(state, io, inst, parentID) {
+  if (state.locating.has(parentID)) return;
+  state.locating.set(parentID, { inst, started: false });
+  state.lookupQueue.add(`p:${parentID}`);
+  pumpLookups(state, io);
+}
+
+async function locate(state, io, inst, parentID, job) {
   let parent = null;
   let error = null;
   try {
-    parent = await withTimeout(inst.ctx.session.get({ sessionID: child.parentID }), API_TIMEOUT);
+    parent = await withTimeout(inst.ctx.session.get({ sessionID: parentID }), API_TIMEOUT);
     if (!parent) error = Object.assign(new Error("session not found"), { status: 404 });
   } catch (caught) {
     error = caught;
   }
-  child.locating = false;
-  if (state.children.get(child.id) !== child) return;
-  if (error && isNotFound(error)) return void forgetChild(state, child.id);
-  if (child.parentDir !== null) return; // moved meanwhile: that is newer
-  const directory = parent?.location?.directory;
-  if (typeof directory === "string") {
-    child.parentDir = directory;
-    child.parentWorkspace = workspaceIn(child, directory);
+  if (state.locating.get(parentID) !== job) return;
+  state.locating.delete(parentID);
+  const waiting = [...state.children.values()].filter((child) => child.parentID === parentID && child.parentDir === null);
+  // Nobody to tell about them.
+  if ((error && isNotFound(error)) || parent?.time?.archived) {
+    state.parentRetry.delete(parentID);
+    for (const child of waiting) forgetChild(state, child.id);
     return;
   }
-  locateLater(io, child);
-  io.log({ kind: "parent-unknown", id: child.id, parentID: child.parentID, tries: child.locateTries, error: String(error?.message ?? error) });
+  const directory = parent?.location?.directory;
+  if (typeof directory === "string") {
+    state.parentRetry.delete(parentID);
+    // Its workspace is known only if its own events told it, in this directory.
+    const where = state.whereabouts.get(parentID);
+    for (const child of waiting) {
+      child.parentDir = directory;
+      child.parentWorkspace = where?.dir === directory ? where.workspace : undefined;
+    }
+    return;
+  }
+  if (!waiting.length) return;
+  // Not known yet: asked again, less and less often (see locateParents).
+  const retry = state.parentRetry.get(parentID) ?? { tries: 0, at: 0 };
+  retry.tries += 1;
+  retry.at = io.mono() + Math.min(LOCATE_FIRST * 2 ** (retry.tries - 1), LOCATE_MAX);
+  state.parentRetry.set(parentID, retry);
+  io.log({ kind: "parent-unknown", parentID, tries: retry.tries, error: String(error?.message ?? error) });
 }
 
-function locateLater(io, child) {
-  child.locateTries += 1;
-  child.locateAt = io.mono() + Math.min(LOCATE_FIRST * 2 ** (child.locateTries - 1), LOCATE_MAX);
-}
-
-/** The parents nobody could find yet are asked again when their time has come. */
+/** Parents nobody could locate yet are asked again when their time has come. */
 function locateParents({ state, io, inst }) {
   for (const child of state.children.values()) {
-    if (child.parentDir === null && !child.locating && io.mono() >= child.locateAt) void locateParent(state, io, inst, child);
+    if (child.parentDir !== null || state.locating.has(child.parentID)) continue;
+    const retry = state.parentRetry.get(child.parentID);
+    if (retry && io.mono() < retry.at) continue;
+    requestParent(state, io, inst, child.parentID);
   }
 }
 
 function onMoved(state, data) {
   const at = data.location;
   if (typeof data.sessionID !== "string" || typeof at?.directory !== "string") return;
-  // The owner follows the parent; a child that moves stays with it.
   const moved = state.children.get(data.sessionID);
   if (moved) {
     moved.childDir = at.directory;
     moved.childWorkspace = at.workspaceID ?? null;
   }
-  for (const child of state.children.values()) {
-    if (child.parentID !== data.sessionID) continue;
-    child.parentDir = at.directory;
-    child.parentWorkspace = at.workspaceID ?? null;
-  }
+  // The owner follows the parent; a child that moves stays with it.
+  noteWhere(state, data.sessionID, at);
 }
 
 function onChildEvent(state, io, inst, event) {
   const sessionID = event.data?.sessionID;
+  // Whose ever event it is, it tells where that session is: maybe the parent of a child.
+  noteWhere(state, sessionID, event.location);
   if (typeof sessionID !== "string" || state.childOff.has(sessionID) || state.notChildren.has(sessionID)) return;
   // Every instance gets every event: each is taken in once, by its id.
   if (typeof event.id === "string") {
@@ -618,26 +680,24 @@ function onChildEvent(state, io, inst, event) {
 function lookUp(state, io, inst, sessionID, events, phase) {
   if (state.lookups.size >= LOOKUP_CAP) return false;
   state.lookups.set(sessionID, { events, phase, inst, started: false });
-  state.lookupQueue.push(sessionID);
+  state.lookupQueue.add(`s:${sessionID}`);
   pumpLookups(state, io);
   return true;
 }
 
+/**
+ * Starts waiting lookups while there is a free slot. A lookup that was taken back is no longer in the
+ * queue: what waits is only what is still wanted.
+ */
 function pumpLookups(state, io) {
-  while (state.lookupsRunning < LOOKUP_CONCURRENCY && state.lookupQueue.length) {
-    const sessionID = state.lookupQueue.shift();
-    const lookup = state.lookups.get(sessionID);
-    // Answered otherwise meanwhile (created, forgotten), or already running.
-    if (!lookup || lookup.started) continue;
-    const inst = anyInstance(state, lookup.inst);
-    if (!inst) {
-      state.lookups.delete(sessionID);
-      continue;
-    }
-    lookup.started = true;
+  for (const key of state.lookupQueue) {
+    if (state.lookupsRunning >= LOOKUP_CONCURRENCY) return;
+    state.lookupQueue.delete(key);
+    const run = startLookup(state, io, key);
+    if (!run) continue;
     state.lookupsRunning += 1;
-    void discover(state, io, inst, sessionID, lookup)
-      .catch((error) => io.log({ kind: "lookup-error", sessionID, error: String(error?.message ?? error) }))
+    void run
+      .catch((error) => io.log({ kind: "lookup-error", key, error: String(error?.message ?? error) }))
       .finally(() => {
         state.lookupsRunning -= 1;
         pumpLookups(state, io);
@@ -645,23 +705,25 @@ function pumpLookups(state, io) {
   }
 }
 
+function startLookup(state, io, key) {
+  const id = key.slice(2);
+  const sessions = key.startsWith("s:");
+  const job = sessions ? state.lookups.get(id) : state.locating.get(id);
+  if (!job || job.started) return null;
+  const inst = anyInstance(state, job.inst);
+  if (!inst) {
+    (sessions ? state.lookups : state.locating).delete(id);
+    return null;
+  }
+  job.started = true;
+  return sessions ? discover(state, io, inst, id, job) : locate(state, io, inst, id, job);
+}
+
 async function discover(state, io, inst, sessionID, lookup) {
   let verdict;
   try {
     const session = await withTimeout(inst.ctx.session.get({ sessionID }), API_TIMEOUT);
-    if (!session || typeof session.parentID !== "string" || session.time?.archived) verdict = { child: false };
-    else {
-      let parentDir = null;
-      try {
-        const parent = await withTimeout(inst.ctx.session.get({ sessionID: session.parentID }), API_TIMEOUT);
-        if (!parent || parent.time?.archived) verdict = { child: false };
-        else parentDir = typeof parent.location?.directory === "string" ? parent.location.directory : null;
-      } catch (error) {
-        // Nobody to tell about it; or, if the parent could not be asked, it is asked again later.
-        if (isNotFound(error)) verdict = { child: false };
-      }
-      verdict ??= { child: true, session, parentDir };
-    }
+    verdict = !session || typeof session.parentID !== "string" || session.time?.archived ? { child: false } : { child: true, session };
   } catch (error) {
     verdict = isNotFound(error) ? { child: false } : { failed: String(error?.message ?? error) };
   }
@@ -686,13 +748,12 @@ async function discover(state, io, inst, sessionID, lookup) {
       title: session.title,
       childDir,
       childWorkspace: at && at.directory === childDir ? (at.workspaceID ?? null) : undefined,
-      parentDir: verdict.parentDir,
+      ...parentWhere(state, session.parentID),
       phase: lookup.phase,
     });
-    if (child.parentDir === null) locateLater(io, child);
-    else child.parentWorkspace = workspaceIn(child, child.parentDir);
   }
   for (const event of lookup.events) takeEvent(state, child, event);
+  if (child.parentDir === null) requestParent(state, io, inst, child.parentID);
 }
 
 /**
@@ -785,7 +846,7 @@ function sweep({ state, io }) {
   for (const [sessionID, at] of state.lookupFailed) if (io.mono() - at >= LOOKUP_RETRY) state.lookupFailed.delete(sessionID);
   // A child that has done nothing for hours is forgotten; if it acts again, it is found again.
   for (const child of [...state.children.values()]) {
-    if (child.phase !== "running" && !child.checkAt && state.obs - child.seenAt > CHILD_IDLE_TTL) state.children.delete(child.id);
+    if (child.phase !== "running" && !child.checkAt && state.obs - child.seenAt > CHILD_IDLE_TTL) dropChild(state, child.id);
   }
   const watched = new Set();
   for (const rec of state.shells.values()) watched.add(rec.sessionID);
@@ -1092,7 +1153,7 @@ async function deliver(run) {
     if (!owner) continue;
     expireSnooze(rec, owner.options);
     const decision = decide(rec, owner.options);
-    if (decision.stall || decision.periodic) batchOf(rec.sessionID, owner).items.push({ rec, decision, rev: rec.rev });
+    if (decision.stall || decision.periodic) batchOf(rec.sessionID, owner).items.push({ rec, owner, decision, rev: rec.rev });
   }
   // A child is reported to its parent, together with the parent's own commands.
   for (const child of state.children.values()) {
@@ -1107,8 +1168,20 @@ async function deliver(run) {
     const owner = ownerOf(state, notices[0]);
     if (owner) batchOf(sessionID, owner);
   }
+  for (const [sessionID, batch] of batches) batch.owner = delivererOf(state, sessionID, batch);
   // Sessions are independent: one that hangs must not hold back the others.
   await Promise.allSettled([...batches].map(([sessionID, batch]) => deliverSession(run, sessionID, batch)));
+}
+
+/**
+ * The instance a message to a session goes out through, with its options for waking the session and
+ * its budget: that of where the session is now, as far as it is known (its own events or moves, or
+ * the parent's location of its children); else the owner of the first thing to report.
+ */
+function delivererOf(state, sessionID, batch) {
+  const where = state.whereabouts.get(sessionID);
+  const there = where ? ownerOf(state, { dir: where.dir, workspace: where.workspace }) : null;
+  return there ?? batch.children[0]?.owner ?? batch.owner;
 }
 
 async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, items, children }) {
@@ -1139,14 +1212,17 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, i
   // Without resume a message just sits in the inbox: one at a time, until the session moves again.
   if (!options.resume && book.sentWall && Number(time.busy ?? 0) <= book.sentWall) return;
 
-  const current = (item) => state.shells.get(item.rec.id) === item.rec && item.rec.rev === item.rev && !item.rec.killed;
+  // Every command and every child is decided by its own owner, the message goes out through the
+  // session's; none of them may have changed meanwhile.
+  const current = (item) =>
+    state.shells.get(item.rec.id) === item.rec && item.rec.rev === item.rev && !item.rec.killed && ownerOf(state, item.rec) === item.owner;
   // A child is reported by its owner only: a parent that moved meanwhile has another one.
   const currentChild = (item) =>
     state.children.get(item.child.id) === item.child && item.child.rev === item.rev && ownerOfChild(state, item.child) === item.owner;
   let live = items.filter((item) => current(item) && wanted(item));
   let kids = children.filter((item) => currentChild(item) && wanted(item));
   await Promise.all([
-    ...live.map(async (item) => (item.tail = await readTail(io, item.rec, options.tailLines))),
+    ...live.map(async (item) => (item.tail = await readTail(io, item.rec, item.owner.options.tailLines))),
     ...kids.map(async (item) => (item.atWork = await stillAtWork(state, io, owner, item))),
   ]);
   if (!held() || owner.disposed) return;
@@ -1166,7 +1242,12 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, { owner, i
   // comes first in the next one. A report that was not shown never counts.
   const wall = io.wall();
   const entries = [
-    ...live.map((item) => ({ rec: item.rec, stall: item.decision.stall, commit: () => commit(item.rec, item.decision, options), text: (outcome) => reportBlock({ ...item, outcome }) })),
+    ...live.map((item) => ({
+      rec: item.rec,
+      stall: item.decision.stall,
+      commit: () => commit(item.rec, item.decision, item.owner.options),
+      text: (outcome) => reportBlock({ ...item, outcome }),
+    })),
     ...kids.map((item) => ({
       rec: item.child,
       stall: true,

@@ -2289,3 +2289,139 @@ test("after review 1: discovery is bounded: a few lookups at a time, a bounded n
   for (let i = 0; i < 5; i++) await settle();
   assert.equal(w.state.children.get("ses_c")?.phase, "running");
 });
+
+// --- After review 2 ----------------------------------------------------------------------------------
+
+/** Holds every session lookup of an instance until released, and counts how many wait at once. */
+function holdLookups(inst, { fail = false } = {}) {
+  const hold = { inFlight: 0, most: 0, asked: [], gate: deferred() };
+  const get = inst.ctx.session.get;
+  inst.ctx.session.get = async (input) => {
+    hold.inFlight += 1;
+    hold.most = Math.max(hold.most, hold.inFlight);
+    hold.asked.push(input.sessionID);
+    try {
+      await hold.gate.promise;
+      if (fail) throw new Error("server unavailable");
+      return await get(input);
+    } finally {
+      hold.inFlight -= 1;
+    }
+  };
+  return hold;
+}
+
+const drain = async () => {
+  for (let i = 0; i < 30; i++) await settle();
+};
+
+test("after review 2: a parent's message goes out through the instance of where the parent is now", async () => {
+  const w = world();
+  const a = w.instance("/a", { resume: false, maxWakes: 1 });
+  const b = w.instance("/b");
+  w.session("ses_1");
+  await tick(w.state, w.io, a);
+  w.shell("sh_1", { pid: 100, command: "# watchdog: silence=15m\n./job.sh" }); // stays with /a
+  w.subagent("ses_c");
+  await settle();
+  w.turn("ses_c");
+  w.event("session.moved", { sessionID: "ses_1", location: { directory: "/b" }, projectID: "p" });
+  await w.run(a, 15 * MIN);
+  assert.equal(a.sent.length, 0);
+  assert.equal(b.sent.length, 1);
+  assert.equal(b.sent[0].resume, true, "the parent's location decides whether it is woken");
+  assert.match(b.sent[0].text, /^\[watchdog\] sh_1: [\s\S]*\n\n\[watchdog\] subagent ses_c /);
+  assert.doesNotMatch(b.sent[0].text, /last of 1 stall reports/, "and its budget");
+});
+
+test("after review 2: the workspace of a parent is taken only from what is known of the parent itself", async () => {
+  // Created in ws_A, moved to ws_B before its parent was found: ws_B is not taken for the parent's.
+  const w = world();
+  const wsA = w.instance("/a", {}, "ws_A");
+  w.instance("/a", { subagents: false }, "ws_B");
+  w.session("ses_1");
+  w.getGate = deferred();
+  w.subagent("ses_c", { workspace: "ws_A" });
+  w.event("session.moved", { sessionID: "ses_c", location: { directory: "/a", workspaceID: "ws_B" }, projectID: "p" });
+  w.getGate.resolve();
+  w.getGate = null;
+  await drain();
+  const moved = w.state.children.get("ses_c");
+  assert.deepEqual([moved.parentDir, moved.parentWorkspace, ownerOfChild(w.state, moved)], ["/a", undefined, wsA]);
+
+  // Found by its events after it moved: the same.
+  w.subagent("ses_d", { announce: false });
+  w.event("session.execution.started", { sessionID: "ses_d" }, { location: { directory: "/a", workspaceID: "ws_B" } });
+  await drain();
+  const found = w.state.children.get("ses_d");
+  assert.deepEqual([found.parentWorkspace, ownerOfChild(w.state, found)], [undefined, wsA]);
+
+  // Both workspaces watch subagents: what the parent's own events say decides, not where the child is.
+  const v = world();
+  const vA = v.instance("/a", {}, "ws_A");
+  const vB = v.instance("/a", {}, "ws_B");
+  v.session("ses_1");
+  v.subagent("ses_c", { workspace: "ws_B" });
+  await drain();
+  const child = v.state.children.get("ses_c");
+  assert.equal(child.parentWorkspace, undefined, "nothing is known of the parent's workspace");
+  assert.equal(ownerOfChild(v.state, child), vB, "an instance of its directory that watches subagents");
+  v.event("session.step.started", { sessionID: "ses_1", assistantMessageID: "msg_p" }, { location: { directory: "/a", workspaceID: "ws_A" } });
+  assert.deepEqual([child.parentWorkspace, ownerOfChild(v.state, child)], ["ws_A", vA]);
+  // A child found after that knows it from the start.
+  v.subagent("ses_e", { workspace: "ws_B" });
+  await drain();
+  assert.equal(ownerOfChild(v.state, v.state.children.get("ses_e")), vA);
+});
+
+test("after review 2: looking for parents keeps to the same limits, once per parent", async () => {
+  const { w, a } = await started();
+  const hold = holdLookups(a);
+  for (let i = 0; i < 3000; i++) {
+    w.event("session.created", { sessionID: `ses_k${i}`, parentID: `ses_p${i}`, agent: "general", title: "t", location: { directory: "/a" } });
+  }
+  for (let i = 0; i < 50; i++) {
+    w.subagent(`ses_m${i}`, { parentID: "ses_1" });
+  }
+  await settle();
+  assert.ok(hold.most <= 4, `${hold.most} at a time`);
+  assert.ok(w.state.children.size <= 1000);
+  hold.gate.resolve();
+  await drain();
+  assert.ok(hold.most <= 4, `${hold.most} at a time`);
+  assert.ok(hold.asked.length <= 1010, `${hold.asked.length} asked: parents of children that were dropped are not`);
+  assert.equal(hold.asked.filter((id) => id === "ses_1").length, 1, "one request for fifty children of one parent");
+  assert.ok(w.state.children.get("ses_m49").parentDir === "/a");
+
+  // A server that does not answer: the parents are asked again a few at a time, not all at once.
+  const down = await started();
+  const failing = holdLookups(down.a, { fail: true });
+  for (let i = 0; i < 100; i++) down.w.subagent(`ses_c${i}`, { parentID: `ses_q${i}` });
+  failing.gate.resolve();
+  await drain();
+  for (let i = 0; i < 10; i++) {
+    failing.gate = deferred();
+    await down.w.run(down.a, 5 * MIN);
+    await settle();
+    assert.ok(failing.most <= 4, `${failing.most} at a time`);
+    failing.gate.resolve();
+    await drain();
+  }
+  assert.ok(failing.asked.length > 100, "they were asked again");
+});
+
+test("after review 2: lookups that were taken back leave nothing waiting behind", async () => {
+  const { w, a } = await started();
+  holdLookups(a); // never answered here
+  const waiting = () => w.state.lookupQueue.length ?? w.state.lookupQueue.size;
+  for (let i = 0; i < 3000; i++) {
+    w.step(`ses_u${i}`, "msg_1");
+    w.event("session.deleted", { sessionID: `ses_u${i}` });
+  }
+  assert.ok(waiting() <= 200, `${waiting()} waiting after deletions`);
+  for (let i = 0; i < 3000; i++) {
+    w.step(`ses_v${i}`, "msg_1");
+    w.event("session.created", { sessionID: `ses_v${i}`, parentID: "ses_1", agent: "general", title: "t", location: { directory: "/a" } });
+  }
+  assert.ok(waiting() <= 201, `${waiting()} waiting after creations`);
+});
