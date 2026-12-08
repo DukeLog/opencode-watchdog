@@ -2196,7 +2196,7 @@ test("subagent: a busy parent gets the report when it is idle; a parent that is 
   await w.run(a, 60 * MIN);
   assert.equal(a.sent.length, 1);
 
-  // Archived: kept, but nothing is sent while it is (see "after review 5"). Answered "not found"
+  // Archived: kept, but nothing is sent while it is (see "Archived sessions" below). Answered "not found"
   // twice: forgotten.
   const archived = await withChild();
   archived.w.sessions.get("ses_1").time.archived = 5;
@@ -2443,9 +2443,9 @@ test("subagent: subagents: false leaves them alone, and nothing is asked about t
   assert.equal(a.sent.length, 0);
 });
 
-// --- After review 1 ----------------------------------------------------------------------------------
+// --- Reports that do not fit, races with the server, discovery ---------------------------------------
 
-test("after review 1: a report counts only when it went out; what did not fit comes next, first", async () => {
+test("a report counts only when it went out; what did not fit comes next, first", async () => {
   const { w, a } = await started({ maxWakes: 0, maxReports: 1 });
   for (let i = 0; i < 30; i++) w.subagent(`ses_c${i}`, { agent: "a".repeat(60), title: "я".repeat(300) });
   await settle();
@@ -2473,7 +2473,7 @@ test("after review 1: a report counts only when it went out; what did not fit co
   assert.ok(a.sent.length > 2, "in several messages");
 });
 
-test("after review 1: a late answer that a subagent is idle does not end a turn that started meanwhile", async () => {
+test("subagent: a late answer that it is idle does not end a turn that started meanwhile", async () => {
   const { w, a } = await withChild();
   w.step("ses_c", "msg_1");
   await w.run(a, 14.5 * MIN);
@@ -2497,7 +2497,7 @@ test("after review 1: a late answer that a subagent is idle does not end a turn 
   assert.match(a.sent[0].text, /Last activity: shell "make build" started 15m ago/);
 });
 
-test("after review 1: among instances of one directory, the one of the parent's workspace owns the subagent", async () => {
+test("subagent: among instances of one directory, the one of the parent's workspace owns it", async () => {
   const w = world();
   const wsA = w.instance("/a", {}, "ws_A");
   const wsB = w.instance("/a", { subagents: false }, "ws_B");
@@ -2526,7 +2526,7 @@ test("after review 1: among instances of one directory, the one of the parent's 
   assert.equal(ownerOfChild(v.state, v.state.children.get("ses_c")), first);
 });
 
-test("after review 1: a parent that could not be asked is asked again; until then nobody owns the subagent", async () => {
+test("subagent: a parent that could not be asked is asked again; until then nobody owns the subagent", async () => {
   const w = world();
   const p = w.instance("/p");
   const c = w.instance("/c");
@@ -2564,7 +2564,7 @@ test("after review 1: a parent that could not be asked is asked again; until the
   assert.equal(found.parentDir, "/p");
 });
 
-test("after review 1: a parent that moves while its report is prepared is reported by its new owner only", async () => {
+test("subagent: a parent that moves while its report is prepared is reported by its new owner only", async () => {
   const w = world();
   const a = w.instance("/a");
   const b = w.instance("/b", { subagentSilence: "1h" });
@@ -2587,7 +2587,7 @@ test("after review 1: a parent that moves while its report is prepared is report
   assert.deepEqual([a.sent.length, b.sent.length], [0, 0], "the new owner's silence is an hour");
 });
 
-test("after review 1: a pass that is running when 0.1.x appears sends and stops nothing more", async () => {
+test("a pass that is running when 0.1.x appears sends and stops nothing more", async () => {
   const { w, a } = await started();
   w.shell("sh_1", { pid: 100 });
   await w.run(a, 4.5 * MIN);
@@ -2626,7 +2626,7 @@ test("after review 1: a pass that is running when 0.1.x appears sends and stops 
   }
 });
 
-test("after review 1: discovery is bounded: a few lookups at a time, a bounded number waiting", async () => {
+test("subagent: discovery is bounded: a few lookups at a time, a bounded number waiting", async () => {
   const { w, a } = await started();
   let inFlight = 0;
   let most = 0;
@@ -2657,7 +2657,7 @@ test("after review 1: discovery is bounded: a few lookups at a time, a bounded n
   assert.equal(w.state.children.get("ses_c")?.phase, "running");
 });
 
-// --- After review 2 ----------------------------------------------------------------------------------
+// --- Where a parent is -------------------------------------------------------------------------------
 
 /** Holds every session lookup of an instance until released, and counts how many wait at once. */
 function holdLookups(inst, { fail = false } = {}) {
@@ -2682,7 +2682,7 @@ const drain = async () => {
   for (let i = 0; i < 30; i++) await settle();
 };
 
-test("after review 2: a parent's message goes out through the instance of where the parent is now", async () => {
+test("subagent: a parent's message goes out through the instance of where the parent is now", async () => {
   const w = world();
   const a = w.instance("/a", { resume: false, maxWakes: 1 });
   const b = w.instance("/b");
@@ -2701,7 +2701,7 @@ test("after review 2: a parent's message goes out through the instance of where 
   assert.doesNotMatch(b.sent[0].text, /last of 1 stall reports/, "and its budget");
 });
 
-test("after review 2: the workspace of a parent is taken only from what is known of the parent itself", async () => {
+test("subagent: the workspace of a parent is taken only from what is known of the parent itself", async () => {
   // Created in ws_A, moved to ws_B before its parent was found: ws_B is not taken for the parent's.
   const w = world();
   const wsA = w.instance("/a", {}, "ws_A");
@@ -2745,7 +2745,7 @@ test("after review 2: the workspace of a parent is taken only from what is known
   assert.equal(ownerOfChild(v.state, v.state.children.get("ses_e")), vA);
 });
 
-test("after review 2: looking for parents keeps to the same limits, once per parent", async () => {
+test("subagent: looking for parents keeps to the same limits, once per parent", async () => {
   const { w, a } = await started();
   const hold = holdLookups(a);
   for (let i = 0; i < 3000; i++) {
@@ -2787,7 +2787,7 @@ test("after review 2: looking for parents keeps to the same limits, once per par
   assert.ok(failing.asked.length > 100, "they were asked again");
 });
 
-test("after review 2: lookups that were taken back leave nothing waiting behind", async () => {
+test("subagent: lookups that were taken back leave nothing waiting behind", async () => {
   const { w, a } = await started();
   holdLookups(a); // never answered here
   const waiting = () => w.state.lookupQueue.length ?? w.state.lookupQueue.size;
@@ -2809,9 +2809,9 @@ test("after review 2: lookups that were taken back leave nothing waiting behind"
   assert.ok(waiting() <= 201, `${waiting()} waiting after creations`);
 });
 
-// --- After review 3 ----------------------------------------------------------------------------------
+// --- Late events, moves while a message is prepared --------------------------------------------------
 
-test("after review 3: a late copy or an older event does not take a parent back to where it was", async () => {
+test("subagent: a late copy or an older event does not take a parent back to where it was", async () => {
   const w = world();
   const a = w.instance("/a");
   const b = w.instance("/b", { subagents: false });
@@ -2882,7 +2882,7 @@ test("after review 3: a late copy or an older event does not take a parent back 
   assert.equal(child.parentDir, "/a");
 });
 
-test("after review 3: when the session moves while its message is prepared, the message waits for the instance of where it is", async () => {
+test("when the session moves while its message is prepared, the message waits for the instance of where it is", async () => {
   const w = world();
   const a = w.instance("/a", { resume: false, maxWakes: 1 });
   const b = w.instance("/b");
@@ -2913,12 +2913,12 @@ test("after review 3: when the session moves while its message is prepared, the 
   assert.doesNotMatch(b.sent[0].text, /last of 1 stall reports/);
 });
 
-// --- After review 5 ----------------------------------------------------------------------------------
+// --- Archived sessions -------------------------------------------------------------------------------
 //
 // Whether a session is archived is not kept: it is read from the server when a report is about to go
 // out, about the parent and about the subagent, and an archived one gets nothing, counted nowhere.
 
-test("after review 5: no report about a subagent goes out while its parent is archived, nor counts; restored, it does", async () => {
+test("subagent: no report goes out while its parent is archived, nor counts; restored, it does", async () => {
   const { w, a, child } = await withChild({ maxWakes: 1 });
   w.step("ses_c", "msg_1");
   const parent = w.sessions.get("ses_1");
@@ -2937,7 +2937,7 @@ test("after review 5: no report about a subagent goes out while its parent is ar
   assert.match(a.sent[0].text, /last of 1 stall reports/, "the budget was whole");
 });
 
-test("after review 5: no report about an archived subagent goes out; it is not forgotten", async () => {
+test("subagent: no report about an archived subagent goes out; it is not forgotten", async () => {
   const { w, a, child } = await withChild();
   w.step("ses_c", "msg_1");
   w.sessions.get("ses_c").time.archived = 5;
@@ -2948,7 +2948,7 @@ test("after review 5: no report about an archived subagent goes out; it is not f
   assert.equal(a.sent.length, 1);
 });
 
-test("after review 5: an old answer that the parent was archived holds nothing back once it is restored", async () => {
+test("subagent: an old answer that the parent was archived holds nothing back once it is restored", async () => {
   // The lookup of the parent answers with what it was while a restoring went on.
   const w = world();
   const a = w.instance("/a");
@@ -2967,7 +2967,7 @@ test("after review 5: an old answer that the parent was archived holds nothing b
   assert.equal(a.sent.length, 1, "the subagent is watched and reported");
 });
 
-test("after review 5: a parent or a subagent archived while the report is prepared gets nothing, and nothing is counted", async () => {
+test("subagent: a parent or a subagent archived while the report is prepared gets nothing, and nothing is counted", async () => {
   for (const archive of ["ses_1", "ses_c"]) {
     const { w, a, child } = await withChild();
     w.step("ses_c", "msg_1");
