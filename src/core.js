@@ -452,7 +452,7 @@ export function createRecord(raw, settings, notes = []) {
     missing: 0,
 
     // Reporting. deferred: times its report was due but did not fit into the message.
-    episode: newEpisode(0),
+    episode: newEpisode(),
     lastReport: 0,
     checkAt: 0,
     deferred: 0,
@@ -470,7 +470,7 @@ export function createRecord(raw, settings, notes = []) {
 }
 
 // tainted: part of the episode was not really observed, so its length says nothing about the command.
-const newEpisode = (key) => ({ key, reports: 0, lastAt: 0, muted: false, tainted: false });
+const newEpisode = () => ({ reports: 0, lastAt: 0, muted: false, tainted: false });
 
 /** Marks the current stall episode as not fully observed (clock gap, unreadable output, no owner). */
 export function taint(rec) {
@@ -529,7 +529,7 @@ export function absorb(rec, sample) {
     rec.gaps.push({ gap: after - before, at: after });
     if (rec.gaps.length > GAP_SAMPLES) rec.gaps.shift();
   }
-  rec.episode = newEpisode(after);
+  rec.episode = newEpisode();
   rec.repeat = { lines: 0, varied: 0 };
 }
 
@@ -592,7 +592,6 @@ export function applySettings(rec, patch) {
   Object.assign(rec.settings, patch);
   rec.rev += 1;
   if ("silence" in patch) rec.gaps = [];
-  rec.episode.key = progressAt(rec);
 }
 
 export const killArmed = (settings) => settings.killSilence > 0 || settings.killRuntime > 0;
@@ -1113,7 +1112,7 @@ export function createChild(raw, settings = CHILD_SETTING_DEFAULTS) {
 
 // What the reports of an episode were about: the progress mark of a silence, the run of a loop, the
 // run of retries. The episode is over when every one of them is.
-const newChildEpisode = () => ({ ...newEpisode(0), silenceAt: null, series: null, retry: null });
+const newChildEpisode = () => ({ ...newEpisode(), silenceAt: null, series: null, retry: null });
 
 /**
  * Ends a reported episode as soon as what was reported is over, without waiting for the next pass:
