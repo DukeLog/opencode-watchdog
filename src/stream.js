@@ -2,8 +2,9 @@
 // The event stream of the server, followed for as long as the plugin instance lives.
 
 /**
- * The part of the plugin context this module uses.
- * @typedef {{ event: { subscribe(input: { types: readonly string[], signal: AbortSignal }): AsyncIterable<any> } }} EventSource
+ * The part of the plugin context this module uses. E: what an event is.
+ * @template E
+ * @typedef {{ event: { subscribe(input: { types: readonly string[], signal: AbortSignal }): AsyncIterable<E> } }} EventSource
  */
 
 /**
@@ -29,10 +30,11 @@ export function sleep(ms, signal) {
 /**
  * Feeds events of the given types to onEvent until the signal aborts. A stream that ends or fails is
  * opened again: commands started while it is down go unseen, so the first retry comes quickly.
- * @param {EventSource} ctx
+ * @template E
+ * @param {EventSource<E>} ctx
  * @param {readonly string[]} types
  * @param {AbortSignal} signal
- * @param {(event: any) => void} onEvent
+ * @param {(event: E) => void} onEvent
  * @param {(error: unknown) => void} onError
  * @param {{ firstDelay?: number, maxDelay?: number }} [delays]
  */

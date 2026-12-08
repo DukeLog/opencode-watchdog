@@ -1,6 +1,60 @@
+// @ts-check
 // Settings of a command and options of the plugin: durations, the `# watchdog:` line, opencode.json.
 // Pure: no I/O and no clocks.
 
+/** @typedef {"off" | "exact" | "shape"} LoopMode */
+
+/**
+ * Settings of one command. Durations are milliseconds; 0 is off.
+ * @typedef {object} Settings
+ * @property {number} silence no output, or nothing new, for this long is a stall
+ * @property {LoopMode} loop what counts as something new besides bytes
+ * @property {number} report a status report at this interval, whatever the command does
+ * @property {number} killSilence stop the command after this long without output
+ * @property {number} killRuntime stop the command after it ran this long
+ */
+
+/** @typedef {keyof Settings} SettingKey */
+/** @typedef {"killSilence" | "killRuntime"} KillSetting */
+
+/**
+ * Options of the plugin from opencode.json, as understood. Durations are milliseconds.
+ * @typedef {object} Options
+ * @property {number} tick
+ * @property {number} backoff
+ * @property {number} maxInterval
+ * @property {number} maxReports
+ * @property {number} maxWakes
+ * @property {number} tailLines
+ * @property {boolean} resume
+ * @property {readonly RegExp[]} ignore
+ * @property {string} log
+ * @property {boolean} subagents
+ * @property {number} subagentSilence
+ * @property {number} subagentLoopCount
+ * @property {number} subagentLoopAfter
+ * @property {number} subagentRetryCount
+ * @property {number} subagentRetryAfter
+ */
+
+/** @typedef {{ [K in keyof Options]: Options[K] extends number ? K : never }[keyof Options]} NumberOption */
+/** @typedef {{ [K in keyof Options]: Options[K] extends boolean ? K : never }[keyof Options]} FlagOption */
+
+/**
+ * One rejected setting: key is undefined for a name that is no setting.
+ * @typedef {{ key: SettingKey | undefined, text: string }} SettingError
+ */
+
+/**
+ * The `# watchdog:` line of a command, read but not yet checked.
+ * @typedef {object} Directive
+ * @property {boolean} found there is one
+ * @property {boolean} off it says off
+ * @property {[string, unknown][]} pairs name and value of every setting it gives
+ * @property {SettingError[]} errors what could not be read at all
+ */
+
+/** @type {Readonly<Settings>} */
 export const SETTING_DEFAULTS = Object.freeze({
   silence: 5 * 60_000,
   loop: "exact",
@@ -9,6 +63,7 @@ export const SETTING_DEFAULTS = Object.freeze({
   killRuntime: 0,
 });
 
+/** @type {Readonly<Options>} */
 export const OPTION_DEFAULTS = Object.freeze({
   tick: 30_000,
   backoff: 2,
@@ -27,6 +82,7 @@ export const OPTION_DEFAULTS = Object.freeze({
   subagentRetryAfter: 2 * 60_000,
 });
 
+/** @type {readonly KillSetting[]} */
 export const KILL_SETTINGS = Object.freeze(["killSilence", "killRuntime"]);
 export const DAY = 24 * 60 * 60_000;
 
@@ -35,6 +91,7 @@ const MIN_DURATION = 1000;
 // ---------------------------------------------------------------------------------------------
 // Durations
 
+/** @type {Record<string, number>} */
 const UNITS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 // Longest names first: the regex is sticky and must not stop at "h" in "hours".
 const UNIT = "milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d";
@@ -44,6 +101,8 @@ export const OFF_WORDS = new Set(["off", "no", "none", "never", "false", "disabl
 /**
  * "90s", "5m", "1h30m", "2 hours"; a bare number is seconds; "off"/false/0 is 0 (disabled).
  * Returns milliseconds, or undefined when the value is not a duration.
+ * @param {unknown} value
+ * @returns {number | undefined}
  */
 export function parseDuration(value) {
   if (value === false || value === null) return 0;
@@ -65,11 +124,13 @@ export function parseDuration(value) {
   return pos === 0 ? undefined : clampDuration(total);
 }
 
+/** @param {number} ms */
 function clampDuration(ms) {
   if (!Number.isFinite(ms)) return undefined;
   return ms <= 0 ? 0 : Math.max(MIN_DURATION, Math.round(ms));
 }
 
+/** @param {number} ms */
 export function formatDuration(ms) {
   const total = Math.max(0, Math.round(ms / 1000));
   if (total < 60) return `${total}s`;
@@ -80,6 +141,7 @@ export function formatDuration(ms) {
   return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
 }
 
+/** @param {number} ms */
 export const formatSetting = (ms) => (ms > 0 ? formatDuration(ms).replace(/ /g, "") : "off");
 
 // ---------------------------------------------------------------------------------------------
@@ -87,6 +149,7 @@ export const formatSetting = (ms) => (ms > 0 ? formatDuration(ms).replace(/ /g, 
 
 // Maps and lists of pairs, not plain objects, wherever a name comes from outside: "constructor" must
 // not be found on a prototype, and "__proto__" must not vanish when it is stored.
+/** @type {Map<string, SettingKey>} */
 const SETTING_KEYS = new Map([
   ["silence", "silence"],
   ["loop", "loop"],
@@ -94,6 +157,7 @@ const SETTING_KEYS = new Map([
   ["killsilence", "killSilence"],
   ["killruntime", "killRuntime"],
 ]);
+/** @type {Record<SettingKey, string>} */
 const SETTING_LABELS = {
   silence: "silence",
   loop: "loop",
@@ -102,6 +166,7 @@ const SETTING_LABELS = {
   killRuntime: "kill-runtime",
 };
 
+/** @param {unknown} key */
 export function settingKey(key) {
   return SETTING_KEYS.get(
     String(key)
@@ -110,6 +175,10 @@ export function settingKey(key) {
   );
 }
 
+/**
+ * @param {unknown} value
+ * @returns {LoopMode | undefined}
+ */
 function parseLoop(value) {
   if (value === true) return "exact";
   if (value === false || value === null) return "off";
@@ -123,9 +192,12 @@ function parseLoop(value) {
  * Validates setting values, given as [name, value] pairs or as an object. Returns { patch, errors }:
  * canonical keys with parsed values, and one { key, text } per rejected entry (key is undefined for
  * an unknown name).
+ * @param {[string, unknown][] | Record<string, unknown> | null | undefined} input
  */
 export function parseSettings(input) {
+  /** @type {Partial<Settings>} */
   const patch = {};
+  /** @type {SettingError[]} */
   const errors = [];
   const seen = new Set();
   for (const [rawKey, rawValue] of Array.isArray(input) ? input : Object.entries(input ?? {})) {
@@ -158,12 +230,17 @@ export function parseSettings(input) {
 /**
  * Automatic kill needs settings that were understood completely. One unreadable entry of any kind, and
  * nothing is killed: a typo must never leave a limit armed that the author meant to change.
+ * @param {Settings} settings
  */
 function disarm(settings) {
   for (const key of KILL_SETTINGS) settings[key] = 0;
 }
 
-/** Settings of one command: defaults overlaid with its directive. */
+/**
+ * Settings of one command: defaults overlaid with its directive.
+ * @param {Settings} defaults
+ * @param {Directive} [directive]
+ */
 export function resolveSettings(defaults, directive) {
   const { patch, errors } = parseSettings(directive?.pairs ?? []);
   const all = [...(directive?.errors ?? []), ...errors];
@@ -180,10 +257,13 @@ export const DIRECTIVE = /^\s*#+\s*watchdog\s*:\s*(.*)$/i;
 // Shells where a first line starting with "#" is a comment.
 const DIRECTIVE_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "fish", "pwsh", "powershell"]);
 
+/** @param {unknown} shell */
 export function shellName(shell) {
-  return String(shell ?? "")
-    .split(/[\\/]/)
-    .pop()
+  return (
+    String(shell ?? "")
+      .split(/[\\/]/)
+      .pop() ?? ""
+  )
     .toLowerCase()
     .replace(/\.exe$/, "");
 }
@@ -192,6 +272,7 @@ export function shellName(shell) {
 // heredoc can be open across them. So the head is the only place where text is read as settings, and
 // its end is the only place where lines are put into a command (see addTag). A comment that ends in a
 // backslash is not taken as part of it: nothing is to depend on how a shell reads that.
+/** @param {string} line */
 export const isHeadLine = (line) => /^[ \t]*#/.test(line) && !line.endsWith("\\");
 
 /**
@@ -204,10 +285,15 @@ export const isHeadLine = (line) => /^[ \t]*#/.test(line) && !line.endsWith("\\"
  * The line above it is for the reader: lists of running commands show the first line of a command.
  * Nothing below the head is looked at, so text inside quotes or heredocs is never read as settings.
  * Applied only for shells known to treat those lines as comments.
+ * @param {unknown} command
+ * @param {unknown} shell
+ * @returns {Directive}
  */
 export function parseDirective(command, shell) {
+  /** @type {Directive} */
   const none = { found: false, off: false, pairs: [], errors: [] };
   if (!DIRECTIVE_SHELLS.has(shellName(shell))) return none;
+  /** @type {string[]} */
   const tokens = [];
   let found = false;
   for (const line of String(command ?? "").split(/\r?\n/)) {
@@ -223,6 +309,7 @@ export function parseDirective(command, shell) {
     );
   }
   if (!found) return none;
+  /** @type {Directive} */
   const directive = { found: true, off: false, pairs: [], errors: [] };
   for (const token of tokens) {
     if (/^(off|disabled?|none)$/i.test(token)) {
@@ -242,22 +329,35 @@ export function parseDirective(command, shell) {
   return directive;
 }
 
-/** Plugin options from opencode.json. Bad values fall back to defaults and are listed in errors. */
+/**
+ * Plugin options from opencode.json. Bad values fall back to defaults and are listed in errors.
+ * @param {unknown} raw
+ */
 export function parseOptions(raw) {
   const input = raw && typeof raw === "object" ? raw : {};
+  /** @type {string[]} */
   const errors = [];
+  /** @type {[string, unknown][]} */
   const settingPairs = [];
+  /** @type {Map<string, unknown>} */
   const rest = new Map();
   for (const [key, value] of Object.entries(input)) {
     if (settingKey(key)) settingPairs.push([key, value]);
     else rest.set(key, value);
   }
   const parsed = parseSettings(settingPairs);
+  /** @type {Settings} */
   const settings = { ...SETTING_DEFAULTS, ...parsed.patch };
   for (const error of parsed.errors) errors.push(error.text);
 
-  const options = { ...OPTION_DEFAULTS, ignore: [] };
+  /** @type {RegExp[]} */
+  const ignore = [];
+  const options = { ...OPTION_DEFAULTS, ignore };
   // min 0: any duration, "off" included; off: "off" is allowed besides durations of at least min.
+  /**
+   * @param {NumberOption} key
+   * @param {number} min
+   */
   const duration = (key, min, off = false) => {
     if (rest.get(key) === undefined) return;
     const ms = parseDuration(rest.get(key));
@@ -267,11 +367,19 @@ export function parseOptions(raw) {
       errors.push(`${key} needs ${wanted}, not "${rest.get(key)}"`);
     } else options[key] = ms;
   };
+  /** @param {FlagOption} key */
   const flag = (key) => {
-    if (rest.get(key) === undefined) return;
-    if (typeof rest.get(key) === "boolean") options[key] = rest.get(key);
-    else errors.push(`${key} must be true or false, not "${rest.get(key)}"`);
+    const value = rest.get(key);
+    if (value === undefined) return;
+    if (typeof value === "boolean") options[key] = value;
+    else errors.push(`${key} must be true or false, not "${value}"`);
   };
+  /**
+   * @param {NumberOption} key
+   * @param {number} min
+   * @param {number} max
+   * @param {boolean} integer
+   */
   const number = (key, min, max, integer) => {
     if (rest.get(key) === undefined) return;
     const value = Number(rest.get(key));
@@ -294,15 +402,17 @@ export function parseOptions(raw) {
   duration("subagentLoopAfter", 0);
   number("subagentRetryCount", 1, 1000, true);
   duration("subagentRetryAfter", 0);
-  if (rest.get("log") !== undefined) {
-    if (typeof rest.get("log") === "string") options.log = rest.get("log");
+  const log = rest.get("log");
+  if (log !== undefined) {
+    if (typeof log === "string") options.log = log;
     else errors.push("log must be a file path");
   }
-  if (rest.get("ignore") !== undefined) {
-    const list = Array.isArray(rest.get("ignore")) ? rest.get("ignore") : [rest.get("ignore")];
+  const patterns = rest.get("ignore");
+  if (patterns !== undefined) {
+    const list = Array.isArray(patterns) ? patterns : [patterns];
     for (const source of list) {
       try {
-        options.ignore.push(new RegExp(String(source)));
+        ignore.push(new RegExp(String(source)));
       } catch {
         errors.push(`ignore pattern is not a valid regular expression: "${source}"`);
       }
@@ -314,6 +424,7 @@ export function parseOptions(raw) {
   return { options, settings, errors };
 }
 
+/** @param {Settings} settings */
 export function describeSettings(settings) {
   return [
     `silence=${formatSetting(settings.silence)}`,
@@ -324,4 +435,5 @@ export function describeSettings(settings) {
   ].join(" ");
 }
 
+/** @param {Settings} settings */
 export const killArmed = (settings) => settings.killSilence > 0 || settings.killRuntime > 0;

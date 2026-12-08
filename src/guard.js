@@ -1,3 +1,4 @@
+// @ts-check
 // How a command is killed.
 //
 // The watchdog never sends a signal. Telling which process a pid belongs to cannot be done safely from
@@ -39,6 +40,16 @@
 
 import { isHeadLine, killArmed, parseDirective, resolveSettings, shellName } from "./settings.js";
 
+/** @typedef {import("./settings.js").Settings} Settings */
+
+/**
+ * How often the guard looks for its stop file, and how long it waits between SIGTERM and SIGKILL:
+ * whole seconds. Tests make them short.
+ * @typedef {{ poll?: number, grace?: number }} GuardTiming
+ */
+
+/** @typedef {{ start: number, end: number, text: string }} HeadLine */
+
 // Shells that can run the guard line of a kill limit (see addTag): the ones it was tested in.
 const TAG_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash"]);
 
@@ -53,11 +64,13 @@ const TAG_LINE = /^# (?:opencode|shell)-watchdog:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-
 export const GUARD_POLL = 3;
 export const GUARD_GRACE = 5;
 
+/** @param {string} tag */
 export const tagLine = (tag) => `${TAG_PREFIX}${tag}`;
 
 /**
  * What the guard runs, for /bin/sh; $1 is the pid of the command's shell. One line, and no single
  * quote in it: it travels inside a pair of them. poll, grace: whole seconds.
+ * @param {GuardTiming} [timing]
  */
 export function guardScript({ poll = GUARD_POLL, grace = GUARD_GRACE } = {}) {
   const stop = `command kill -TERM "-$1"; command -p sleep ${grace} || exit 0; command kill -KILL "-$1"; exit 0`;
@@ -77,10 +90,14 @@ export function guardScript({ poll = GUARD_POLL, grace = GUARD_GRACE } = {}) {
   ].join("; ");
 }
 
+/** @param {string} script */
 const guardAround = (script, env = CLAIM_ENV, mark = GUARD_MARK) =>
   `( '/bin/sh' '-c' '${script}' 'sh' "$$" <'/dev/null' >'/dev/null' 2>&1 & ); 'unset' '${env}'${mark}`;
 
-/** The line that starts the guard of a command and takes the claim out of the command's own environment. */
+/**
+ * The line that starts the guard of a command and takes the claim out of the command's own environment.
+ * @param {GuardTiming} [timing]
+ */
 export function guardLine(timing) {
   return guardAround(guardScript(timing));
 }
@@ -100,8 +117,12 @@ const GUARD_LINES = [
     ),
 );
 
-/** The head of a command as whole lines, each with its place in the text; `end` is past the newline. */
+/**
+ * The head of a command as whole lines, each with its place in the text; `end` is past the newline.
+ * @param {string} text
+ */
 function headOf(text) {
+  /** @type {HeadLine[]} */
   const lines = [];
   for (let at = 0; ;) {
     const newline = text.indexOf("\n", at);
@@ -114,7 +135,12 @@ function headOf(text) {
   return lines;
 }
 
-/** Puts the tag line and the guard line below the head of a command. */
+/**
+ * Puts the tag line and the guard line below the head of a command.
+ * @param {unknown} command
+ * @param {string} tag
+ * @param {GuardTiming} [timing]
+ */
 export function addTag(command, tag, timing) {
   const text = String(command ?? "");
   const at = headOf(text).at(-1)?.end ?? 0;
@@ -127,6 +153,8 @@ export function addTag(command, tag, timing) {
  * last one counts and all of them go. With every
  * tag line goes one guard line, if it is what follows the head, and never a line more: what
  * addTag() put in comes out, and nothing else does.
+ * @param {unknown} command
+ * @returns {{ tag: string | null, command: string }}
  */
 export function splitTag(command) {
   const text = String(command ?? "");
@@ -142,7 +170,7 @@ export function splitTag(command) {
     } else kept += text.slice(line.start, line.end);
   }
   if (tag === null) return { tag: null, command: text };
-  let rest = text.slice(head.at(-1).end);
+  let rest = text.slice(head[head.length - 1].end);
   for (; tags > 0; tags--) {
     const guard = GUARD_LINES.map((pattern) => pattern.exec(rest)).find(Boolean);
     if (!guard) break;
@@ -151,14 +179,23 @@ export function splitTag(command) {
   return { tag, command: kept + rest };
 }
 
-/** The command without any tag lines it came with: an id is never taken from input. */
+/**
+ * The command without any tag lines it came with: an id is never taken from input.
+ * @param {unknown} command
+ */
 export function stripTags(command) {
   let text = String(command ?? "");
   for (let split = splitTag(text); split.tag; split = splitTag(text)) text = split.command;
   return text;
 }
 
-/** Should a command about to be launched get a guard? Only when a kill limit is armed for it. */
+/**
+ * Should a command about to be launched get a guard? Only when a kill limit is armed for it.
+ * @param {string} command
+ * @param {unknown} shell
+ * @param {Settings} defaults
+ * @param {string} platform
+ */
 export function wantsTag(command, shell, defaults, platform) {
   if (platform === "win32" || !TAG_SHELLS.has(shellName(shell))) return false;
   const directive = parseDirective(command, shell);

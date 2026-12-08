@@ -1,3 +1,4 @@
+// @ts-check
 // Pure logic of a watched command: output novelty, stall schedule, kill reason, report text.
 // No I/O and no clocks: time is the record's own clock, advanced by the caller.
 
@@ -13,6 +14,112 @@ import {
 import { TAG, bytes, call, cutBytes, hash, splitLines, touch } from "./text.js";
 import { GUARD_GRACE, stripTags } from "./guard.js";
 
+/** @typedef {import("./settings.js").Settings} Settings */
+/** @typedef {import("./settings.js").Options} Options */
+/** @typedef {import("./settings.js").KillSetting} KillSetting */
+
+/** @typedef {{ exact: Set<number>, shape: Set<number> }} Memory hashes of the lines seen recently */
+
+/**
+ * A command as its `shell.created` event announced it. watchdog.js checks what comes from outside
+ * before it makes one.
+ * @typedef {object} RawCommand
+ * @property {string} id
+ * @property {string} sessionID
+ * @property {number} pid
+ * @property {string} file
+ * @property {string} command
+ * @property {string} dir
+ * @property {string | null} workspace
+ * @property {number} startedWall
+ * @property {boolean} [directed]
+ * @property {number} [generation]
+ * @property {string | null} [callID]
+ * @property {boolean} [background]
+ * @property {string | null} [tag]
+ * @property {string | null} [claim]
+ * @property {boolean} [foreignTag] the command carried an id that was not issued for its launch
+ * @property {string} [shell]
+ */
+
+/**
+ * One stall and the reports about it.
+ * @typedef {{ reports: number, lastAt: number, muted: boolean, tainted: boolean }} Episode
+ */
+
+/** @typedef {{ setting: KillSetting, text: string }} KillReason */
+
+/**
+ * The stop the guard of a command was told to make. written: the stop file is there; reported: the
+ * session was told that the command is still running.
+ * @typedef {KillReason & { at: number, written: boolean, reported: boolean }} Killed
+ */
+
+/**
+ * A watched command. Times are on its own clock (see "Watched command" below).
+ * @typedef {object} CommandRecord
+ * @property {string} id
+ * @property {string} sessionID
+ * @property {number} pid
+ * @property {string} file
+ * @property {string} command
+ * @property {string} dir
+ * @property {string | null} workspace
+ * @property {number} startedWall
+ * @property {Settings} settings
+ * @property {string[]} notes
+ * @property {boolean} directed
+ * @property {number} generation
+ * @property {string | null} callID
+ * @property {boolean} background
+ * @property {number} rev
+ * @property {number} clock
+ * @property {string} observe "ok", or the error code of the last read
+ * @property {boolean} fresh
+ * @property {number} okSince
+ * @property {number | null} ino
+ * @property {number} size
+ * @property {number} offset
+ * @property {boolean} sampled
+ * @property {number} lastGrowth
+ * @property {{ exact: number, shape: number }} novel
+ * @property {Memory | null} memory
+ * @property {{ lines: number, varied: number }} repeat
+ * @property {{ gap: number, at: number }[]} gaps
+ * @property {number} missing
+ * @property {Episode} episode
+ * @property {number} lastReport
+ * @property {number} checkAt
+ * @property {number} deferred
+ * @property {string | null} tag
+ * @property {string | null} claim
+ * @property {boolean} bound
+ * @property {number} claimTries
+ * @property {Killed | null} killed
+ */
+
+/**
+ * One observation of the output file: bytes arrived, complete new lines, part of it was skipped.
+ * @typedef {{ grew: boolean, lines: string[], sampled: boolean }} Sample
+ */
+
+/** @typedef {"off" | "unknown" | "active" | "silent" | "repeating"} CommandState */
+
+/**
+ * @typedef {object} View what the command is doing now
+ * @property {CommandState} state
+ * @property {number} threshold
+ * @property {number} quietFor
+ * @property {number} stalledFor
+ * @property {number} runtime
+ */
+
+/** @typedef {{ stall: boolean, forced: boolean, periodic: boolean, view: View }} Decision */
+
+/** @typedef {{ final: boolean, nextIn: number | null }} Outcome what a report says about the next one */
+
+/** @typedef {{ lastReport: number, checkAt: number, episode: Episode }} Reported a record of either kind */
+
 const NOVELTY_CAP = 4096;
 const LINE_CAP = 512;
 
@@ -22,7 +129,10 @@ const LINE_CAP = 512;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const HEX = /\b0x[0-9a-f]+\b|\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi;
 
-/** The line with everything numeric replaced, so "attempt 17 at 12:00:05" equals "attempt 18 at 12:00:10". */
+/**
+ * The line with everything numeric replaced, so "attempt 17 at 12:00:05" equals "attempt 18 at 12:00:10".
+ * @param {string} line
+ */
 export function shapeOf(line) {
   return line
     .trim()
@@ -32,11 +142,16 @@ export function shapeOf(line) {
     .replace(/\s+/g, " ");
 }
 
+/** @returns {Memory} */
 export function createMemory() {
   return { exact: new Set(), shape: new Set() };
 }
 
-/** Remembers lines; returns how many were not seen recently, literally and by shape. */
+/**
+ * Remembers lines; returns how many were not seen recently, literally and by shape.
+ * @param {Memory} memory
+ * @param {string[]} lines
+ */
 export function feed(memory, lines, cap = NOVELTY_CAP) {
   let novelExact = 0;
   let novelShape = 0;
@@ -58,6 +173,12 @@ export function feed(memory, lines, cap = NOVELTY_CAP) {
 const GAP_SAMPLES = 3;
 const GAP_MAX_AGE = 6 * 60 * 60_000;
 
+/**
+ * @param {RawCommand} raw
+ * @param {Settings} settings
+ * @param {string[]} [notes]
+ * @returns {CommandRecord}
+ */
 export function createRecord(raw, settings, notes = []) {
   return {
     id: raw.id,
@@ -116,19 +237,30 @@ export function createRecord(raw, settings, notes = []) {
 }
 
 // tainted: part of the episode was not really observed, so its length says nothing about the command.
+/** @returns {Episode} */
 export const newEpisode = () => ({ reports: 0, lastAt: 0, muted: false, tainted: false });
 
-/** Marks the current stall episode as not fully observed (clock gap, unreadable output, no owner). */
+/**
+ * Marks the current stall episode as not fully observed (clock gap, unreadable output, no owner).
+ * @param {CommandRecord} rec
+ */
 export function taint(rec) {
   rec.episode.tainted = true;
 }
 
-/** Last time something happened, in the sense chosen by the loop setting. */
+/**
+ * Last time something happened, in the sense chosen by the loop setting.
+ * @param {CommandRecord} rec
+ */
 export function progressAt(rec) {
   return rec.settings.loop === "off" ? rec.lastGrowth : rec.novel[rec.settings.loop];
 }
 
-/** Result of reading the output file: "ok" or an error code. Silence restarts when it is readable again. */
+/**
+ * Result of reading the output file: "ok" or an error code. Silence restarts when it is readable again.
+ * @param {CommandRecord} rec
+ * @param {string} status
+ */
 export function setObserve(rec, status) {
   if (status === "ok" && rec.observe !== "ok") rec.okSince = rec.clock;
   if (status !== "ok") taint(rec);
@@ -138,6 +270,8 @@ export function setObserve(rec, status) {
 /**
  * Quiet gaps this command recovered from by itself after being reported. Two or more recent ones mean
  * such gaps are its normal rhythm; the lower median keeps a single long outage from deciding.
+ * @param {CommandRecord} rec
+ * @param {Options} [options]
  */
 export function learnedOf(rec, options = OPTION_DEFAULTS) {
   const gaps = rec.gaps.filter((sample) => rec.clock - sample.at <= GAP_MAX_AGE).map((sample) => sample.gap);
@@ -146,14 +280,19 @@ export function learnedOf(rec, options = OPTION_DEFAULTS) {
   return Math.min(2 * gaps[Math.floor((gaps.length - 1) / 2)], options.maxInterval);
 }
 
-/** Stall threshold: the silence setting, raised by the learned rhythm of the command. */
+/**
+ * Stall threshold: the silence setting, raised by the learned rhythm of the command.
+ * @param {CommandRecord} rec
+ * @param {Options} [options]
+ */
 export function thresholdOf(rec, options = OPTION_DEFAULTS) {
   return rec.settings.silence > 0 ? Math.max(rec.settings.silence, learnedOf(rec, options)) : 0;
 }
 
 /**
  * Takes one observation of the output file into the record.
- * sample: { grew, lines, sampled } — bytes arrived, complete new lines, part of the output was skipped.
+ * @param {CommandRecord} rec
+ * @param {Sample} sample
  */
 export function absorb(rec, sample) {
   rec.fresh = true;
@@ -179,11 +318,17 @@ export function absorb(rec, sample) {
   rec.repeat = { lines: 0, varied: 0 };
 }
 
-/** What the command is doing now: off | unknown | active | silent | repeating. */
+/**
+ * What the command is doing now: off | unknown | active | silent | repeating.
+ * @param {CommandRecord} rec
+ * @param {Options} [options]
+ * @returns {View}
+ */
 export function assess(rec, options = OPTION_DEFAULTS) {
   const threshold = thresholdOf(rec, options);
   const quietFor = rec.clock - Math.max(rec.lastGrowth, rec.okSince);
   const stalledFor = rec.clock - Math.max(progressAt(rec), rec.okSince);
+  /** @type {CommandState} */
   let state = "active";
   if (rec.observe !== "ok") state = "unknown";
   else if (!threshold) state = "off";
@@ -191,16 +336,26 @@ export function assess(rec, options = OPTION_DEFAULTS) {
   return { state, threshold, quietFor, stalledFor, runtime: rec.clock };
 }
 
+/** @param {CommandState} state */
 const isStalled = (state) => state === "silent" || state === "repeating";
 
+/**
+ * @param {CommandRecord} rec
+ * @param {Options} options
+ */
 function stallWait(rec, options) {
   const threshold = thresholdOf(rec, options);
   return Math.min(threshold * options.backoff ** rec.episode.reports, Math.max(options.maxInterval, threshold));
 }
 
-/** Which reports are due. Pure: commit() records that an attempt was made. */
+/**
+ * Which reports are due. Pure: commit() records that an attempt was made.
+ * @param {CommandRecord} rec
+ * @param {Options} [options]
+ */
 export function decide(rec, options = OPTION_DEFAULTS) {
   const view = assess(rec, options);
+  /** @type {Decision} */
   const decision = { stall: false, forced: false, periodic: false, view };
   if (rec.killed) return decision;
   // A stall is reported only from what this pass saw, never from an older picture.
@@ -217,7 +372,13 @@ export function decide(rec, options = OPTION_DEFAULTS) {
   return decision;
 }
 
-/** Records a delivery attempt. Returns what the report should say about the future. */
+/**
+ * Records a delivery attempt. Returns what the report should say about the future.
+ * @param {CommandRecord} rec
+ * @param {Decision} decision
+ * @param {Options} [options]
+ * @returns {Outcome}
+ */
 export function commit(rec, decision, options = OPTION_DEFAULTS) {
   rec.lastReport = rec.clock;
   if (rec.checkAt && rec.clock >= rec.checkAt) rec.checkAt = 0;
@@ -228,19 +389,31 @@ export function commit(rec, decision, options = OPTION_DEFAULTS) {
   return { final: rec.episode.muted, nextIn: rec.episode.muted ? null : stallWait(rec, options) };
 }
 
-/** A snooze that ended while the command was fine needs no report. */
+/**
+ * A snooze that ended while the command was fine needs no report.
+ * @param {CommandRecord} rec
+ * @param {Options} [options]
+ */
 export function expireSnooze(rec, options = OPTION_DEFAULTS) {
   if (rec.checkAt && rec.clock >= rec.checkAt && !isStalled(assess(rec, options).state)) rec.checkAt = 0;
 }
 
-/** Applies validated setting changes without restarting the report counters. */
+/**
+ * Applies validated setting changes without restarting the report counters.
+ * @param {CommandRecord} rec
+ * @param {Partial<Settings>} patch
+ */
 export function applySettings(rec, patch) {
   Object.assign(rec.settings, patch);
   rec.rev += 1;
   if ("silence" in patch) rec.gaps = [];
 }
 
-/** Why the command must be killed now, or null. Silence needs the output as this pass saw it. */
+/**
+ * Why the command must be killed now, or null. Silence needs the output as this pass saw it.
+ * @param {CommandRecord} rec
+ * @returns {KillReason | null}
+ */
 export function killReason(rec) {
   if (rec.killed || !rec.tag || !rec.bound) return null;
   const { killRuntime, killSilence } = rec.settings;
@@ -269,7 +442,10 @@ const TAIL_BYTES = 1500;
 const TAIL_LINE = 200;
 const NOTES_CAP = 300;
 
-/** The command without its tag and directive lines, on one line. */
+/**
+ * The command without its tag and directive lines, on one line.
+ * @param {string} command
+ */
 export function shortCommand(command) {
   const all = stripTags(command).split(/\r?\n/);
   let head = 0;
@@ -282,16 +458,22 @@ export function shortCommand(command) {
   return cutBytes(lines[0], COMMAND_CAP - bytes(more)) + more;
 }
 
-/** Last lines of the output, bounded in count, line length and total size. */
+/**
+ * Last lines of the output, bounded in count, line length and total size.
+ * @param {string} text
+ * @param {number} maxLines
+ */
 export function tailLines(text, maxLines) {
   if (maxLines <= 0) return [];
   // A run of identical lines becomes one line with a count: a loop must not fill the report.
+  /** @type {{ line: string, count: number }[]} */
   const runs = [];
   for (const line of splitLines(text)) {
     const last = runs.at(-1);
     if (last?.line === line) last.count += 1;
     else runs.push({ line, count: 1 });
   }
+  /** @type {string[]} */
   const picked = [];
   let used = 0;
   for (let i = runs.length - 1; i >= 0 && picked.length < maxLines; i--) {
@@ -305,6 +487,10 @@ export function tailLines(text, maxLines) {
   return picked;
 }
 
+/**
+ * @param {CommandRecord} rec
+ * @param {View} view
+ */
 function stateText(rec, view) {
   const { state } = view;
   if (state === "silent") return `no output for ${formatDuration(view.quietFor)}`;
@@ -325,8 +511,16 @@ function stateText(rec, view) {
   return `active, last output ${formatDuration(view.quietFor)} ago`;
 }
 
+/**
+ * @param {CommandRecord} rec
+ * @param {View} view
+ */
 const lifeText = (rec, view) => `running ${formatDuration(view.runtime)}, pid ${rec.pid}`;
 
+/**
+ * @param {string[] | null} tail
+ * @param {CommandRecord} rec
+ */
 function outputBlock(tail, rec) {
   if (!tail) return [];
   if (!tail.length) return ["Output so far: (none)"];
@@ -339,11 +533,12 @@ const LAUNCH_HINT =
 
 /**
  * One report block for one command.
- * item: { rec, decision, outcome: commit() result, tail: string[] | null }.
+ * @param {{ rec: CommandRecord, decision: Decision, outcome: Outcome, tail: string[] | null }} item
  */
 export function reportBlock(item) {
   const { rec, decision, outcome, tail } = item;
   const { view } = decision;
+  /** @type {string[]} */
   const lines = [];
   if (decision.stall) {
     lines.push(`${TAG} ${rec.id}: ${stateText(rec, view)} (${lifeText(rec, view)}). Nothing was done to it.`);
@@ -355,7 +550,8 @@ export function reportBlock(item) {
   if (decision.stall) {
     const wait = outcome.final
       ? `keep waiting (this was the last automatic report for this stall, ${rec.episode.reports} sent; ask for a check with ${call(rec.id, { snooze: "30m" })})`
-      : `keep waiting (next report in ~${formatDuration(outcome.nextIn)}, or ${call(rec.id, { snooze: "30m" })})`;
+      : // Not the last report: commit() said when the next one is due.
+        `keep waiting (next report in ~${formatDuration(/** @type {number} */ (outcome.nextIn))}, or ${call(rec.id, { snooze: "30m" })})`;
     const quiet =
       view.state === "repeating"
         ? `count this output as progress (${call(rec.id, { loop: "off" })})`
@@ -373,34 +569,61 @@ export function reportBlock(item) {
 /**
  * What commit() or commitChild() changes in a record, to be put back when the report does not make it
  * into the message after all: a report counts only when it went out.
+ * @param {Reported} rec
+ * @returns {Reported}
  */
 export function reportMark(rec) {
   return { lastReport: rec.lastReport, checkAt: rec.checkAt, episode: { ...rec.episode } };
 }
 
+/**
+ * @param {Reported} rec
+ * @param {Reported} mark
+ */
 export function takeBack(rec, mark) {
   rec.lastReport = mark.lastReport;
   rec.checkAt = mark.checkAt;
   Object.assign(rec.episode, mark.episode);
 }
 
+/**
+ * @param {CommandRecord} rec
+ * @param {KillReason} reason
+ */
 export function killNotice(rec, reason) {
   return `${TAG} ${rec.id} is being stopped by the watchdog: ${reason.text}. Its process group gets SIGTERM within a few seconds and SIGKILL ${GUARD_GRACE}s later.\n$ ${shortCommand(rec.command)}`;
 }
 
+/**
+ * @param {CommandRecord} rec
+ * @param {string} why
+ */
 export function killOffNotice(rec, why) {
   return `${TAG} ${rec.id}: automatic kill is off for this command, ${why}. Its kill limits will not be applied.\n$ ${shortCommand(rec.command)}`;
 }
 
+/**
+ * @param {CommandRecord} rec
+ * @param {KillReason} reason
+ * @param {string} why
+ */
 export function killRefusedNotice(rec, reason, why) {
   return `${TAG} ${rec.id} reached its kill limit (${reason.text}) but was NOT stopped: ${why}. Automatic kill is now off for this command.\n$ ${shortCommand(rec.command)}`;
 }
 
+/**
+ * @param {CommandRecord} rec
+ * @param {number} waited
+ */
 export function stillRunningNotice(rec, waited) {
   return `${TAG} ${rec.id} was told to stop ${formatDuration(waited)} ago and is still running (pid ${rec.pid}). The watchdog does nothing more about it; stop it yourself if it has to go (kill -KILL -- -${rec.pid}).\n$ ${shortCommand(rec.command)}`;
 }
 
-/** One command for the tool output. */
+/**
+ * One command for the tool output.
+ * @param {CommandRecord} rec
+ * @param {Options} [options]
+ */
 export function statusBlock(rec, options = OPTION_DEFAULTS) {
   const view = assess(rec, options);
   const lines = [`${rec.id}: ${stateText(rec, view)} (${lifeText(rec, view)})`, `  $ ${shortCommand(rec.command)}`];
@@ -409,6 +632,7 @@ export function statusBlock(rec, options = OPTION_DEFAULTS) {
     settings += ` (stall threshold raised to ${formatDuration(view.threshold)}: earlier quiet gaps of this command ended with output)`;
   }
   lines.push(settings);
+  /** @type {string[]} */
   const facts = [];
   if (rec.killed) facts.push("told to stop by the watchdog");
   else if (rec.tag && !rec.bound && killArmed(rec.settings))
