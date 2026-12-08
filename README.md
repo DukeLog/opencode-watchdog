@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/DukeLog/opencode-watchdog/actions/workflows/ci.yml/badge.svg)](https://github.com/DukeLog/opencode-watchdog/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/DukeLog/opencode-watchdog)](https://github.com/DukeLog/opencode-watchdog/releases)
+[![npm](https://img.shields.io/npm/v/@dukelog/opencode-watchdog)](https://www.npmjs.com/package/@dukelog/opencode-watchdog)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Wakes your [OpenCode](https://opencode.ai) agent when the work it is waiting for stops moving.**
@@ -42,12 +43,16 @@ subagent what it is doing, or stop the work. The full text is under [Reports](#r
 ## Install
 
 ```sh
-opencode plugin add github:dukelog/opencode-watchdog
+opencode plugin add @dukelog/opencode-watchdog@latest
 ```
 
 That is all: no configuration is needed. From then on, new shell commands and subagents are watched
-(what it cannot see is listed under [Limits](#limits)). Not to be confused with the npm package
-`opencode-watchdog`, which is a different project.
+(what it cannot see is listed under [Limits](#limits)). With `@latest` OpenCode also installs new
+versions by itself ([Updating](#updating)).
+
+The same plugin installs from GitHub as well, `opencode plugin add github:dukelog/opencode-watchdog`;
+keep one entry of it, not both. Not to be confused with the npm package `opencode-watchdog` without the
+scope, which is a different project.
 
 ## Safe by default
 
@@ -135,7 +140,7 @@ Defaults go into `options` in `opencode.json`:
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    { "package": "github:dukelog/opencode-watchdog", "options": { "silence": "10m" } }
+    { "package": "@dukelog/opencode-watchdog@latest", "options": { "silence": "10m" } }
   ]
 }
 ```
@@ -450,12 +455,21 @@ What the watchdog cannot do:
 
 ## Updating
 
+An entry `@dukelog/opencode-watchdog@latest` updates by itself: OpenCode looks for a new version when it
+starts and every 24 hours, and if the new one fails to load, the old one keeps running. Without
+`@latest` the entry stays on the version it installed until you update it:
+
 ```sh
-opencode plugin update github:dukelog/opencode-watchdog
+opencode plugin update @dukelog/opencode-watchdog
 ```
 
-An entry `github:dukelog/opencode-watchdog` stays on the version it installed until you update it; with
-`github:dukelog/opencode-watchdog#main` OpenCode follows the repository and updates by itself.
+An exact version (`@dukelog/opencode-watchdog@0.3.0`) is pinned. From GitHub, an entry
+`github:dukelog/opencode-watchdog` stays on its version until updated the same way, and
+`github:dukelog/opencode-watchdog#main` follows the repository. Every version on npm is a
+[release](https://github.com/DukeLog/opencode-watchdog/releases) of this repository.
+
+To move from GitHub to npm, **replace** the entry `github:dukelog/opencode-watchdog` in `opencode.json`
+with `@dukelog/opencode-watchdog@latest` (do not keep both) and restart OpenCode.
 
 Commands that are running stay watched with the limits they have. Restart OpenCode after the update when
 you can: until then, instances of the old and the new version may be loaded side by side, and the

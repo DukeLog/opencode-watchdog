@@ -91,6 +91,39 @@ gh run list --workflow macos.yml --limit 1
 
 Dependabot proposes updates of the actions and the dev dependencies once a week.
 
+## Releases
+
+A release is a version in `package.json` and a GitHub release with the tag `v<version>`; npm gets the
+same version from CI.
+
+1. A pull request sets the version: `npm version <x.y.z> --no-git-tag-version` changes `package.json`
+   and `package-lock.json`. Merge it.
+2. Release from `main`: `gh release create v<x.y.z> --target main --title v<x.y.z> --notes-file <notes>`
+   (`--prerelease` for a prerelease).
+3. `.github/workflows/publish.yml` starts on the published release. It fails unless the tag is
+   `v` + the version in `package.json`, runs `npm run check` and `npm test`, and publishes
+   `@dukelog/opencode-watchdog` to npm. A prerelease goes to the dist-tag `next`, everything else to
+   `latest`, which is what `@dukelog/opencode-watchdog@latest` installs.
+
+Publishing uses npm trusted publishing: npmjs.com accepts this workflow of this repository, by its file
+name, and no npm token is stored in GitHub. npm adds a provenance statement (which commit, which
+workflow) to every version the workflow publishes. The trusted publisher in the package settings on
+npmjs.com is `DukeLog` / `opencode-watchdog` / `publish.yml`, with no environment, allowed to run
+`npm publish`. If the workflow file is renamed or moved to another repository, delete it there and
+create a new one. A new trusted publisher expires unless the workflow publishes with it within two days:
+create one only when a release is about to be made.
+
+The first version, 0.3.0, is published by hand from `main` after this workflow was added, because npm
+sets a trusted publisher only for a package that already exists. Its `src/` is that of the tag
+`v0.3.0`, its README and package metadata are newer, and it has no provenance. Publishing access in the
+package settings is "Require two-factor authentication and disallow tokens"; trusted publishing is not
+affected by it.
+
+A failed publish leaves the GitHub release as it is. When the cause is outside the repository (the
+trusted publisher on npmjs.com, the registry), fix it and re-run the failed job: it builds the same tag.
+When the cause is in the release itself (the tag and the version differ, a check fails), the fix needs a
+new version. A version that is on npm cannot be published again, even after it is unpublished.
+
 ## Style
 
 Prettier formats JavaScript, JSON and YAML (`.prettierrc.json`); Markdown is laid out by hand. Comments
