@@ -84,7 +84,7 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   assert.equal(instancesAt("/index-1")[0].claims, claims());
   assert.ok(existsSync(claims()), "the claims directory is made at setup");
   assert.equal(ctx.streams.length, 1);
-  assert.deepEqual(ctx.streams[0].types, ["shell.created", "shell.exited", "shell.deleted", "session.created", "session.moved", "session.deleted", "session.archived", ...CHILD_EVENTS]);
+  assert.deepEqual(ctx.streams[0].types, ["shell.created", "shell.exited", "shell.deleted", "session.created", "session.moved", "session.deleted", "session.archived", "session.unarchived", ...CHILD_EVENTS]);
   assert.equal(ctx.streams[0].types.some((type) => /delta|streamed|synthetic|durable|status/.test(type)), false, "nothing whose rate is not bounded");
 
   const [tool] = ctx.tools;

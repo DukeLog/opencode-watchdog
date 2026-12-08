@@ -261,14 +261,19 @@ A message to a session goes out through the instance of where the session is now
 known, with that instance's `resume` and budget, also when it carries reports about commands the
 session started elsewhere before it moved. Each command and each subagent is still decided on by its
 own owner. A session that moves while its message is being prepared gets it at the next pass, through
-the instance of its new place. Where a session is follows the order in which its events were made:
-every instance receives every event, and a late copy, or an older event seen only now, does not take
-a session back to where it was.
+the instance of its new place. Every instance receives every event, and each is taken in once, by its
+id, so a late copy from another instance's stream changes nothing. As a further guard, an event that
+the server made before the one that told where a session is now does not move it back; that guard
+trusts the server's clock and is no guarantee of order.
 
 **Before a report goes out** the parent is asked whether it is busy (then the report waits for the end
 of its turn, and is decided again then), archived or gone, and the subagent whether it is still there
 and still at work. A subagent the server calls idle ended its turn without the watchdog seeing it, and
 is not reported. Progress that arrives while a report is being prepared takes it back.
+
+**Archived.** While a parent or a subagent is archived, the subagent is not watched (its time stands
+still) and nothing is said about it. It is not forgotten: when the session is restored, watching goes
+on, and its silence is counted from then. Only a deleted session is forgotten for good.
 
 **How it is found.** A subagent is known from the moment it is created. One that was created before
 the plugin was loaded, or while the event stream was down, is found by the first event of its work: its

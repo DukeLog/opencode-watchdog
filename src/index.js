@@ -22,6 +22,7 @@ const EVENTS = Object.freeze([
   "session.moved",
   "session.deleted",
   "session.archived",
+  "session.unarchived",
   ...CHILD_EVENTS,
 ]);
 

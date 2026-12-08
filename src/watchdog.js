@@ -86,6 +86,7 @@ const LOOKUP_CONCURRENCY = 4;
 const LOCATE_FIRST = 30_000;
 const LOCATE_MAX = 5 * 60_000;
 const WHEREABOUTS_CAP = 2000;
+const ARCHIVED_CAP = 2000;
 const CHILD_IDLE_TTL = 6 * 60 * 60_000;
 const CHILDREN_CAP = 1000;
 
@@ -100,6 +101,7 @@ export function createState() {
     whereabouts: new Map(), // sessionID -> { dir, workspace }: where its own events and moves say it is (LRU)
     lookupFailed: new Map(), // sessionID -> mono: a lookup that failed, not tried again for a while
     notChildren: new Set(), // sessions that are no subagent to watch (LRU)
+    archived: new Map(), // sessionID -> { archived, at }: archived or restored, as last heard (LRU)
     childOff: new Set(), // subagents their parent stopped watching, until the server restarts
     seen: new Set(), // ids of session events already taken in, whichever instance got them first (LRU)
     shells: new Map(), // id -> record of a watched command
@@ -258,7 +260,8 @@ export function handleEvent(state, io, event, inst = null) {
     case "session.deleted":
       return forgetSession(state, data.sessionID);
     case "session.archived":
-      return forgetChildren(state, data.sessionID);
+    case "session.unarchived":
+      return noteArchived(state, data.sessionID, event.type === "session.archived", event.created);
     case "session.created":
       return onSessionCreated(state, io, inst, data, event);
     case "session.moved":
@@ -432,6 +435,7 @@ function forgetSession(state, sessionID) {
   for (const [id, entry] of state.pending) if (entry.raw.sessionID === sessionID) onGone(state, id);
   state.notices.delete(sessionID);
   state.sessions.delete(sessionID);
+  state.archived.delete(sessionID);
   forgetChildren(state, sessionID);
 }
 
@@ -444,7 +448,7 @@ function forgetSession(state, sessionID) {
 // to the instance of the parent's location: its options, its delivery.
 
 const CHILD_TYPES = new Set(CHILD_EVENTS);
-const SESSION_TYPES = new Set([...CHILD_EVENTS, "session.created", "session.moved"]);
+const SESSION_TYPES = new Set([...CHILD_EVENTS, "session.created", "session.moved", "session.archived", "session.unarchived"]);
 
 /** LRU set: a hit moves the key to the fresh end. */
 function remember(set, key, cap) {
@@ -521,7 +525,29 @@ function forgetChild(state, sessionID) {
   remember(state.notChildren, sessionID, NOT_CHILD_CAP);
 }
 
-/** A session is gone or archived: no alarms about it, nor about its children. */
+/**
+ * An archived session can be restored: unlike one that is gone, it is not forgotten. While it is
+ * archived, neither it nor its subagents are watched (their time stands still) and nothing is said
+ * about them; once it is restored, watching goes on, counted afresh. Ordered like places: by id once,
+ * and an event made before the one heard last changes nothing (a guard that trusts the server's
+ * clock, not a guarantee).
+ */
+function noteArchived(state, sessionID, archived, created) {
+  if (typeof sessionID !== "string") return;
+  const when = Number.isFinite(created) ? created : null;
+  const known = state.archived.get(sessionID);
+  if (known && when !== null && known.at !== null && when < known.at) return;
+  state.archived.delete(sessionID);
+  state.archived.set(sessionID, { archived, at: when ?? known?.at ?? null });
+  if (state.archived.size > ARCHIVED_CAP) state.archived.delete(state.archived.keys().next().value);
+}
+
+const isArchived = (state, sessionID) => state.archived.get(sessionID)?.archived === true;
+
+/** A child is not watched while it or its parent is archived. */
+const suspended = (state, child) => isArchived(state, child.id) || isArchived(state, child.parentID);
+
+/** A session is gone: no alarms about it, nor about its children. */
 function forgetChildren(state, sessionID) {
   if (typeof sessionID !== "string") return;
   if (state.children.has(sessionID) || state.lookups.has(sessionID)) forgetChild(state, sessionID);
@@ -543,7 +569,9 @@ function noteWhere(state, sessionID, at, created) {
   if (typeof sessionID !== "string" || typeof at?.directory !== "string") return;
   const when = Number.isFinite(created) ? created : null;
   const known = state.whereabouts.get(sessionID);
-  // An event made before the one that told the place now: old news, however late it was seen first.
+  // An event made before the one that told the place now is taken for old news, however late it was
+  // seen first. A further guard behind the deduplication by id, which trusts the server's clock; not a
+  // guarantee of order (a clock set back defeats it, and equal or missing times go by arrival).
   if (known && when !== null && known.at !== null && when < known.at) return;
   const where = { dir: at.directory, workspace: at.workspaceID ?? null, at: when ?? known?.at ?? null };
   state.whereabouts.delete(sessionID);
@@ -613,11 +641,12 @@ async function locate(state, io, inst, parentID, job) {
   state.locating.delete(parentID);
   const waiting = [...state.children.values()].filter((child) => child.parentID === parentID && child.parentDir === null);
   // Nobody to tell about them.
-  if ((error && isNotFound(error)) || parent?.time?.archived) {
+  if (error && isNotFound(error)) {
     state.parentRetry.delete(parentID);
     for (const child of waiting) forgetChild(state, child.id);
     return;
   }
+  if (parent?.time?.archived) noteArchived(state, parentID, true, null);
   const directory = parent?.location?.directory;
   if (typeof directory === "string") {
     state.parentRetry.delete(parentID);
@@ -729,7 +758,7 @@ async function discover(state, io, inst, sessionID, lookup) {
   let verdict;
   try {
     const session = await withTimeout(inst.ctx.session.get({ sessionID }), API_TIMEOUT);
-    verdict = !session || typeof session.parentID !== "string" || session.time?.archived ? { child: false } : { child: true, session };
+    verdict = !session || typeof session.parentID !== "string" ? { child: false } : { child: true, session };
   } catch (error) {
     verdict = isNotFound(error) ? { child: false } : { failed: String(error?.message ?? error) };
   }
@@ -742,6 +771,7 @@ async function discover(state, io, inst, sessionID, lookup) {
   if (!verdict.child) return void remember(state.notChildren, sessionID, NOT_CHILD_CAP);
   if (state.childOff.has(sessionID)) return;
   const { session } = verdict;
+  if (session.time?.archived) noteArchived(state, sessionID, true, null);
   let child = state.children.get(sessionID);
   if (!child) {
     // The API leaves out the workspace of a session; the location of its events has it.
@@ -872,7 +902,7 @@ function sweep({ state, io }) {
 function advanceChildren({ state, delta, gap }) {
   for (const child of state.children.values()) {
     const owner = ownerOfChild(state, child);
-    if (!owner) {
+    if (!owner || suspended(state, child)) {
       child.paused = true;
       continue;
     }
@@ -1164,7 +1194,7 @@ async function deliver(run) {
   // A child is reported to its parent, together with the parent's own commands.
   for (const child of state.children.values()) {
     const owner = ownerOfChild(state, child);
-    if (!owner) continue;
+    if (!owner || suspended(state, child)) continue;
     settleChild(child, owner.options);
     expireChildSnooze(child, owner.options);
     const decision = decideChild(child, owner.options);
@@ -1214,7 +1244,10 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, batch) {
   if (!held() || owner.disposed) return;
   book.missing = 0;
   const time = session.time ?? {};
-  if (time.archived) return void state.notices.delete(sessionID);
+  if (time.archived) {
+    noteArchived(state, sessionID, true, null);
+    return void state.notices.delete(sessionID);
+  }
   if (Number(time.busy ?? 0) > Number(time.idle ?? 0)) return;
   // Without resume a message just sits in the inbox: one at a time, until the session moves again.
   if (!options.resume && book.sentWall && Number(time.busy ?? 0) <= book.sentWall) return;
@@ -1327,7 +1360,7 @@ async function stillAtWork(state, io, owner, item) {
   child.missing = 0;
   const time = session.time ?? {};
   if (time.archived) {
-    forgetChild(state, child.id);
+    noteArchived(state, child.id, true, null);
     return false;
   }
   if (Number.isFinite(time.idle) && time.idle > Number(time.busy ?? 0)) {
@@ -1363,7 +1396,7 @@ const TOOL_FIELDS = new Set(["id", "off", "snooze", "silence", "loop", "report",
 
 /** Children of a session that are watched: those whose owner is there and watches subagents. */
 function childrenOf(state, sessionID) {
-  return [...state.children.values()].filter((child) => child.parentID === sessionID && ownerOfChild(state, child));
+  return [...state.children.values()].filter((child) => child.parentID === sessionID && ownerOfChild(state, child) && !suspended(state, child));
 }
 
 function childText(state, child, options) {
@@ -1462,7 +1495,7 @@ export async function toolCall(state, io, inst, input, sessionID) {
 function childTool(state, io, inst, args, given, sessionID, id) {
   const child = state.children.get(id);
   const owner = child ? ownerOfChild(state, child) : null;
-  if (!child || child.parentID !== sessionID || !owner) {
+  if (!child || child.parentID !== sessionID || !owner || suspended(state, child)) {
     return `${id} is not a watched subagent of this session (only direct subagents are, from the first event the watchdog sees of them, and not while subagents are switched off).\n\n${listText(state, inst, sessionID)}`;
   }
   const errors = [];
