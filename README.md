@@ -83,10 +83,9 @@ server publishes about each subagent's work (steps, tool calls and their results
 fetches a conversation and never sends anything outside the OpenCode server. Reports about a subagent go
 to its parent, never to the subagent itself.
 
-It needs OpenCode 2.3.0 or newer. Watching a shell command, from the launch to the report that wakes
-the session, was checked on 2.3.0, 2.3.2, 2.4.0 and 2.4.6; subagent watching was built and tested on
-2.4.6. OpenCode 2.0 to 2.2 load the plugin, but it watches no shell command there: those versions do not
-say which process a new command runs in.
+Requires OpenCode 2.3.0 or newer. Background shell watching and session wake-up were tested on 2.3.0,
+2.3.2, 2.4.0 and 2.4.6; subagent watching was tested only on 2.4.6. In tests on 2.0.x–2.2.x, the
+npm-installed plugin loaded but did not watch the background command.
 
 ## Everyday use
 
