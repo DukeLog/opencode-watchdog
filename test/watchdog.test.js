@@ -1870,10 +1870,10 @@ test("subagent: a busy parent gets the report when it is idle; a parent that is 
   await w.run(a, 60 * MIN);
   assert.equal(a.sent.length, 1);
 
-  // Archived: kept, but nothing is said while it is (see "after review 4"). Answered "not found"
+  // Archived: kept, but nothing is sent while it is (see "after review 5"). Answered "not found"
   // twice: forgotten.
   const archived = await withChild();
-  archived.w.event("session.archived", { sessionID: "ses_1" });
+  archived.w.sessions.get("ses_1").time.archived = 5;
   await archived.w.run(archived.a, 30 * MIN);
   assert.deepEqual([archived.a.sent.length, archived.w.state.children.size], [0, 1]);
   const vanished = await withChild();
@@ -2493,61 +2493,74 @@ test("after review 3: when the session moves while its message is prepared, the 
   assert.doesNotMatch(b.sent[0].text, /last of 1 stall reports/);
 });
 
-// --- After review 4 ----------------------------------------------------------------------------------
+// --- After review 5 ----------------------------------------------------------------------------------
+//
+// Whether a session is archived is not kept: it is read from the server when a report is about to go
+// out, about the parent and about the subagent, and an archived one gets nothing, counted nowhere.
 
-test("after review 4: archiving a parent pauses its subagents, restoring it lets them be watched again", async () => {
-  const { w, a } = await withChild();
+test("after review 5: no report about a subagent goes out while its parent is archived, nor counts; restored, it does", async () => {
+  const { w, a, child } = await withChild({ maxWakes: 1 });
   w.step("ses_c", "msg_1");
-  w.done("ses_c");
-  const archived = w.event("session.archived", { sessionID: "ses_1" });
-  w.sessions.get("ses_1").time.archived = 5;
-  // While it is archived nothing is said about its subagent, whatever the subagent does.
-  w.turn("ses_c");
-  w.step("ses_c", "msg_2");
-  await w.run(a, 20 * MIN);
+  const parent = w.sessions.get("ses_1");
+  parent.time.archived = 5;
+  await w.run(a, 40 * MIN);
   assert.equal(a.sent.length, 0);
+  assert.deepEqual([child.episode.reports, w.state.sessions.get("ses_1")?.wakes.length ?? 0], [0, 0], "neither maxReports nor maxWakes was touched");
+  delete parent.time.archived;
+  await w.run(a, TICK);
+  assert.equal(a.sent.length, 1, "at the next pass after it was restored");
+  assert.match(a.sent[0].text, /^\[watchdog\] subagent ses_c[^\n]*: no observed progress for 40m/);
+  assert.match(a.sent[0].text, /last of 1 stall reports/, "the budget was whole");
+});
 
-  // Restored: the same subagent starts a turn and gets stuck in it.
+test("after review 5: no report about an archived subagent goes out; it is not forgotten", async () => {
+  const { w, a, child } = await withChild();
+  w.step("ses_c", "msg_1");
+  w.sessions.get("ses_c").time.archived = 5;
+  await w.run(a, 30 * MIN);
+  assert.deepEqual([a.sent.length, child.episode.reports, w.state.children.get("ses_c")], [0, 0, child]);
+  delete w.sessions.get("ses_c").time.archived;
+  await w.run(a, TICK);
+  assert.equal(a.sent.length, 1);
+});
+
+test("after review 5: an old answer that the parent was archived holds nothing back once it is restored", async () => {
+  // The lookup of the parent answers with what it was while a restoring went on.
+  const w = world();
+  const a = w.instance("/a");
+  w.session("ses_1");
+  await tick(w.state, w.io, a);
+  w.getGate = deferred();
+  w.subagent("ses_c");
   w.event("session.unarchived", { sessionID: "ses_1" });
+  w.sessions.get("ses_1").time.archived = 5;
+  w.getGate.resolve();
+  w.getGate = null;
+  await drain();
   delete w.sessions.get("ses_1").time.archived;
   w.turn("ses_c");
-  w.step("ses_c", "msg_3");
-  // A late copy of the archiving changes nothing any more.
-  handleEvent(w.state, w.io, archived, a);
-  // Counted afresh from the first pass after it was restored.
   await w.run(a, 15 * MIN);
-  assert.equal(a.sent.length, 0);
-  await w.run(a, TICK);
-  assert.equal(a.sent.length, 1, "watched again");
-  assert.match(a.sent[0].text, /^\[watchdog\] subagent ses_c /);
+  assert.equal(a.sent.length, 1, "the subagent is watched and reported");
+});
 
-  // A subagent archived and restored by itself: the same.
-  const self = await withChild();
-  self.w.event("session.archived", { sessionID: "ses_c" });
-  await self.w.run(self.a, 20 * MIN);
-  assert.equal(self.a.sent.length, 0);
-  self.w.event("session.unarchived", { sessionID: "ses_c" });
-  self.w.step("ses_c", "msg_1");
-  await self.w.run(self.a, 15.5 * MIN);
-  assert.equal(self.a.sent.length, 1);
-
-  // Found by its events while its parent is archived: looked up once, not at every event; watched once
-  // the parent is back.
-  const lazy = await started();
-  lazy.w.sessions.get("ses_1").time.archived = 5;
-  lazy.w.event("session.archived", { sessionID: "ses_1" });
-  lazy.w.subagent("ses_c", { announce: false });
-  lazy.w.gets.length = 0;
-  lazy.w.turn("ses_c");
-  await drain();
-  for (let i = 0; i < 5; i++) lazy.w.step("ses_c", `msg_${i}`);
-  await drain();
-  assert.ok(lazy.w.gets.length <= 2, `${lazy.w.gets.join(" ")}`);
-  await lazy.w.run(lazy.a, 20 * MIN);
-  assert.equal(lazy.a.sent.length, 0);
-  delete lazy.w.sessions.get("ses_1").time.archived;
-  lazy.w.event("session.unarchived", { sessionID: "ses_1" });
-  lazy.w.step("ses_c", "msg_9");
-  await lazy.w.run(lazy.a, 15.5 * MIN);
-  assert.equal(lazy.a.sent.length, 1);
+test("after review 5: a parent or a subagent archived while the report is prepared gets nothing, and nothing is counted", async () => {
+  for (const archive of ["ses_1", "ses_c"]) {
+    const { w, a, child } = await withChild();
+    w.step("ses_c", "msg_1");
+    await w.run(a, 14.5 * MIN);
+    w.getGate = deferred();
+    w.advance(TICK);
+    const running = tick(w.state, w.io, a);
+    await settle();
+    w.event("session.archived", { sessionID: archive });
+    w.sessions.get(archive).time.archived = 5;
+    w.getGate.resolve();
+    w.getGate = null;
+    await running;
+    assert.deepEqual([a.sent.length, child.episode.reports], [0, 0], archive);
+    delete w.sessions.get(archive).time.archived;
+    w.event("session.unarchived", { sessionID: archive });
+    await w.run(a, TICK);
+    assert.equal(a.sent.length, 1, `${archive}: restored, the stall is reported at the next pass`);
+  }
 });

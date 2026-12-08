@@ -267,13 +267,10 @@ the server made before the one that told where a session is now does not move it
 trusts the server's clock and is no guarantee of order.
 
 **Before a report goes out** the parent is asked whether it is busy (then the report waits for the end
-of its turn, and is decided again then), archived or gone, and the subagent whether it is still there
-and still at work. A subagent the server calls idle ended its turn without the watchdog seeing it, and
-is not reported. Progress that arrives while a report is being prepared takes it back.
-
-**Archived.** While a parent or a subagent is archived, the subagent is not watched (its time stands
-still) and nothing is said about it. It is not forgotten: when the session is restored, watching goes
-on, and its silence is counted from then. Only a deleted session is forgotten for good.
+of its turn, and is decided again then) or gone, and the subagent whether it is still there and still
+at work. A subagent the server calls idle ended its turn without the watchdog seeing it, and is not
+reported. Progress that arrives while a report is being prepared takes it back. While a subagent or
+its parent is archived, no report about it is sent (and none is counted); nothing else changes.
 
 **How it is found.** A subagent is known from the moment it is created. One that was created before
 the plugin was loaded, or while the event stream was down, is found by the first event of its work: its
