@@ -1,9 +1,10 @@
 // opencode-watchdog — OpenCode V2 server plugin.
 //
-// A shell command left running in the background wakes its session only when it exits. This plugin
-// watches the output of every command an agent starts and, when one goes silent or keeps repeating
-// itself, tells the session what it sees. The agent decides what to do; nothing is killed unless a kill
-// limit was given for that command when it was launched.
+// A shell command left running in the background wakes its session only when it exits, and a subagent
+// that hangs leaves its parent waiting. This plugin watches the output of every command an agent starts
+// and the events of every subagent, and when one goes silent or keeps repeating itself, tells the
+// session (of a subagent: its parent) what it sees. The agent decides what to do; nothing is killed
+// unless a kill limit was given for that command when it was launched, and no subagent is interrupted.
 
 import { randomUUID } from "node:crypto";
 import { CHILD_EVENTS, parseOptions } from "./core.js";
@@ -26,7 +27,7 @@ const EVENTS = Object.freeze([
 
 // Code Mode shows only the first paragraph of a description, cut at about 500 characters. Everything
 // the model has to know before it launches a command is therefore said there, and briefly.
-const TOOL_DESCRIPTION = `Watches shell commands you leave running: when one goes silent or repeats its output, a "[watchdog]" message arrives and you decide to wait or stop it. Set limits at launch with a comment line under a first comment naming the job: "# watchdog: report=5m" (status every 5m), "# watchdog: silence=30m", "# watchdog: kill-runtime=2h kill-silence=20m" (auto-kill, launch only), "# watchdog: off". Call with no arguments to list watched commands, or with "id" to change limits.
+const TOOL_DESCRIPTION = `Watches shell commands you leave running and your subagents: when one stalls or loops, a "[watchdog]" message arrives and you decide what to do. Set limits at launch with a comment line under a first comment naming the job: "# watchdog: report=5m" (status every 5m), "# watchdog: silence=30m", "# watchdog: kill-runtime=2h kill-silence=20m" (auto-kill, launch only), "# watchdog: off". Call with no arguments to list what is watched, or with "id" (sh_… or ses_…) to change limits.
 
 Every shell command you start is watched. Nothing is killed automatically unless a kill limit was given at launch.
 
@@ -43,7 +44,9 @@ Settings, in the "# watchdog:" line (name=value, separated by spaces) or as argu
 - kill-silence, kill-runtime: stop the command after this long without output / of runtime; only at launch, and this tool can then change them or switch them off
 Arguments of this tool only:
 - snooze: no reports for this long, then one check
-- off: true - stop watching the command`;
+- off: true - stop watching the command
+
+Subagents you start are watched from their events, and reported to you: no progress for 15m (an open shell call gets its own timeout), the same call with the same result again and again (possible loop), or a model request that keeps failing. Nothing is done to them. For a subagent (id ses_…) this tool takes silence, loop ("on" or "off"), snooze and off. A subagent that polls on purpose (CI, a deploy) looks like a loop: answer with loop "off" or a snooze.`;
 
 const TOOL_INPUT = {
   type: "object",

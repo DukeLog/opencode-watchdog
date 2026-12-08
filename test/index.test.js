@@ -99,7 +99,9 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   for (const example of ['"# watchdog: report=5m"', '"# watchdog: silence=30m"', '"# watchdog: kill-runtime=2h kill-silence=20m"', '"# watchdog: off"']) {
     assert.ok(firstParagraph.includes(example), example);
   }
-  assert.match(firstParagraph, /Call with no arguments to list watched commands/);
+  assert.match(firstParagraph, /Call with no arguments to list what is watched, or with "id" \(sh_… or ses_…\)/);
+  assert.match(firstParagraph, /and your subagents/);
+  assert.match(tool.description, /\n\nSubagents you start are watched from their events[^\n]*loop \("on" or "off"\), snooze and off\./);
   assert.match(firstParagraph, /a comment line under a first comment naming the job/, "where the line goes, so that lists of commands stay readable");
   assert.match(tool.description, /\n# nightly build of the docs\n# watchdog: report=10m silence=off\n\.\/build\.sh\n/, "one whole example");
   const listed = await tool.execute({}, { sessionID: "ses_index" });
