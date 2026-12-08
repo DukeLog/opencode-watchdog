@@ -486,8 +486,12 @@ in `opencode.json` with the new one (do not add a second) and restart OpenCode.
 ## Development
 
 ```sh
-npm test
+npm ci          # dev tools only: the plugin has no runtime dependencies
+npm run check   # lint, formatting, types
+npm test        # the whole suite, real shells included
 ```
+
+What else there is, what CI checks and what the tests need from the machine: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | file | what is in it |
 |---|---|

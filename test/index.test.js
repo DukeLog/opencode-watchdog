@@ -18,7 +18,7 @@ after(() => rmSync(STATE, { recursive: true, force: true }));
 import { follow, sleep } from "../src/stream.js";
 import { sharedState } from "../src/watchdog.js";
 
-function fakeContext({ directory, options = {}, failHook = false, failTool = false } = {}) {
+function fakeContext({ directory, options = {}, failHook = false, failTool = false, failHookDispose = false } = {}) {
   const ctx = {
     options: { tick: "30s", ...options },
     app: { version: "test" },
@@ -30,6 +30,7 @@ function fakeContext({ directory, options = {}, failHook = false, failTool = fal
     event: {
       subscribe({ types, signal }) {
         ctx.streams.push({ types, signal });
+        // eslint-disable-next-line require-yield -- a stream that stays silent until it is aborted
         return (async function* () {
           await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
         })();
@@ -39,6 +40,14 @@ function fakeContext({ directory, options = {}, failHook = false, failTool = fal
       async hook(name, run) {
         if (failHook) throw new Error("hooks are not available");
         ctx.hooks.push({ name, run });
+        if (failHookDispose) {
+          return {
+            dispose() {
+              ctx.disposed.push("hook (failed)");
+              throw new Error("the hook cannot be removed");
+            },
+          };
+        }
         return { dispose: async () => void ctx.disposed.push("hook") };
       },
     },
@@ -78,14 +87,29 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   const ctx = fakeContext({ directory: "/index-1" });
   const cleanup = await plugin.setup(ctx);
   assert.equal(plugin.id, "opencode-watchdog");
-  assert.deepEqual(ctx.hooks.map((hook) => hook.name), ["create.before"]);
+  assert.deepEqual(
+    ctx.hooks.map((hook) => hook.name),
+    ["create.before"],
+  );
   assert.equal(instancesAt("/index-1").length, 1);
   assert.match(sharedState().space, /^[0-9a-f-]{36}$/);
   assert.equal(instancesAt("/index-1")[0].claims, claims());
   assert.ok(existsSync(claims()), "the claims directory is made at setup");
   assert.equal(ctx.streams.length, 1);
-  assert.deepEqual(ctx.streams[0].types, ["shell.created", "shell.exited", "shell.deleted", "session.created", "session.moved", "session.deleted", ...CHILD_EVENTS]);
-  assert.equal(ctx.streams[0].types.some((type) => /delta|streamed|synthetic|durable|status/.test(type)), false, "nothing whose rate is not bounded");
+  assert.deepEqual(ctx.streams[0].types, [
+    "shell.created",
+    "shell.exited",
+    "shell.deleted",
+    "session.created",
+    "session.moved",
+    "session.deleted",
+    ...CHILD_EVENTS,
+  ]);
+  assert.equal(
+    ctx.streams[0].types.some((type) => /delta|streamed|synthetic|durable|status/.test(type)),
+    false,
+    "nothing whose rate is not bounded",
+  );
 
   const [tool] = ctx.tools;
   assert.equal(tool.name, "watchdog");
@@ -96,14 +120,30 @@ test("setup registers the hook, the tool and one instance; cleanup takes all of 
   const [firstParagraph] = tool.description.split("\n\n");
   assert.doesNotMatch(firstParagraph, /\n/);
   assert.ok(firstParagraph.length <= 480, `${firstParagraph.length} characters`);
-  for (const example of ['"# watchdog: report=5m"', '"# watchdog: silence=30m"', '"# watchdog: kill-runtime=2h kill-silence=20m"', '"# watchdog: off"']) {
+  for (const example of [
+    '"# watchdog: report=5m"',
+    '"# watchdog: silence=30m"',
+    '"# watchdog: kill-runtime=2h kill-silence=20m"',
+    '"# watchdog: off"',
+  ]) {
     assert.ok(firstParagraph.includes(example), example);
   }
   assert.match(firstParagraph, /Call with no arguments to list what is watched, or with "id" \(sh_… or ses_…\)/);
   assert.match(firstParagraph, /and your subagents/);
-  assert.match(tool.description, /\n\nSubagents you start are watched from their events[^\n]*loop \("on" or "off"\), snooze and off\./);
-  assert.match(firstParagraph, /a comment line under a first comment naming the job/, "where the line goes, so that lists of commands stay readable");
-  assert.match(tool.description, /\n# nightly build of the docs\n# watchdog: report=10m silence=off\n\.\/build\.sh\n/, "one whole example");
+  assert.match(
+    tool.description,
+    /\n\nSubagents you start are watched from their events[^\n]*loop \("on" or "off"\), snooze and off\./,
+  );
+  assert.match(
+    firstParagraph,
+    /a comment line under a first comment naming the job/,
+    "where the line goes, so that lists of commands stay readable",
+  );
+  assert.match(
+    tool.description,
+    /\n# nightly build of the docs\n# watchdog: report=10m silence=off\n\.\/build\.sh\n/,
+    "one whole example",
+  );
   const listed = await tool.execute({}, { sessionID: "ses_index" });
   assert.match(listed.content, /No shell command or subagent of this session is being watched/);
   await new Promise((resolve) => setImmediate(resolve));
@@ -136,17 +176,35 @@ test("the hook gives every launch of a kill-limited command a guard and a claim 
     const tags = [splitTag(first.command), splitTag(second.command)];
     assert.match(tags[0].tag, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     assert.notEqual(tags[0].tag, tags[1].tag);
-    assert.deepEqual(tags.map((split) => split.command), [text, text]);
-    assert.deepEqual(first.command.split("\n"), ["# watchdog: kill-runtime=2h", `# opencode-watchdog:${tags[0].tag}`, guardLine(), "./job.sh"]);
+    assert.deepEqual(
+      tags.map((split) => split.command),
+      [text, text],
+    );
+    assert.deepEqual(first.command.split("\n"), [
+      "# watchdog: kill-runtime=2h",
+      `# opencode-watchdog:${tags[0].tag}`,
+      guardLine(),
+      "./job.sh",
+    ]);
 
     // A command that opens with a name for itself keeps that name as its first line.
     const named = launch(`# nightly build\n${text}`);
     await run(named);
     const mark = splitTag(named.command);
-    assert.deepEqual(named.command.split("\n"), ["# nightly build", "# watchdog: kill-runtime=2h", `# opencode-watchdog:${mark.tag}`, guardLine(), "./job.sh"]);
+    assert.deepEqual(named.command.split("\n"), [
+      "# nightly build",
+      "# watchdog: kill-runtime=2h",
+      `# opencode-watchdog:${mark.tag}`,
+      guardLine(),
+      "./job.sh",
+    ]);
     assert.equal(mark.command, `# nightly build\n${text}`);
     assert.equal(named.env[CLAIM_ENV], join(claims(), mark.tag));
-    assert.deepEqual(first.env, { PATH: "/bin", [CLAIM_ENV]: join(claims(), tags[0].tag) }, "the claim travels in the environment only");
+    assert.deepEqual(
+      first.env,
+      { PATH: "/bin", [CLAIM_ENV]: join(claims(), tags[0].tag) },
+      "the claim travels in the environment only",
+    );
     assert.equal(second.env[CLAIM_ENV], join(claims(), tags[1].tag));
 
     // The already tagged text launched once more, with the old claim still in the environment (as a
@@ -164,7 +222,8 @@ test("the hook gives every launch of a kill-limited command a guard and a claim 
     await run(unlimited);
     assert.deepEqual(unlimited, launch("# watchdog: report=5m\n./job.sh"));
 
-    for (const split of [...tags, mark, fresh]) assert.equal(sharedState().issued.get(split.tag).claim, join(claims(), split.tag));
+    for (const split of [...tags, mark, fresh])
+      assert.equal(sharedState().issued.get(split.tag).claim, join(claims(), split.tag));
   } finally {
     sharedState().issued.clear();
     await cleanup();
@@ -243,7 +302,14 @@ test("the event stream is reopened when it ends or fails, and dropped on abort",
       },
     },
   };
-  const done = follow(ctx, ["shell.created"], controller.signal, (event) => seen.push(event), (error) => errors.push(error.message), { firstDelay: 1 });
+  const done = follow(
+    ctx,
+    ["shell.created"],
+    controller.signal,
+    (event) => seen.push(event),
+    (error) => errors.push(error.message),
+    { firstDelay: 1 },
+  );
   await keepingAlive(async () => {
     const deadline = Date.now() + 5000;
     while (!seen.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -254,4 +320,106 @@ test("the event stream is reopened when it ends or fails, and dropped on abort",
   controller.abort();
   await done;
   assert.equal(opened, 3, "nothing is reopened after the abort");
+});
+
+test("cleanup can run twice, and a disposer that fails does not keep the others from running", async () => {
+  const ctx = fakeContext({ directory: "/index-6", failHookDispose: true });
+  const cleanup = await plugin.setup(ctx);
+  assert.equal(instancesAt("/index-6").length, 1);
+  await cleanup();
+  assert.deepEqual(ctx.disposed, ["hook (failed)", "tool"], "the tool is removed after the hook failed to be");
+  assert.equal(instancesAt("/index-6").length, 0);
+  assert.equal(ctx.streams[0].signal.aborted, true);
+  await cleanup();
+  assert.deepEqual(ctx.disposed, ["hook (failed)", "tool"], "a second cleanup disposes nothing again");
+  assert.equal(instancesAt("/index-6").length, 0);
+});
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * An event source on fake timers: subscribe() is answered by the next of the given rounds, and the
+ * (fake) time of every subscription is kept. A round is "fail", or a list of events after which the
+ * stream ends.
+ */
+function scriptedSource(rounds) {
+  const opened = [];
+  const ctx = {
+    event: {
+      subscribe() {
+        opened.push(Date.now());
+        const round = rounds[opened.length - 1] ?? "fail";
+        if (round === "fail") throw new Error("connection lost");
+        return (async function* () {
+          yield* round;
+        })();
+      },
+    },
+  };
+  return { ctx, opened };
+}
+
+test("a stream that keeps failing is opened again after 1s, 2s, 4s and so on, never more than 30s apart", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { ctx, opened } = scriptedSource([]);
+  const controller = new AbortController();
+  const errors = [];
+  const done = follow(
+    ctx,
+    ["shell.created"],
+    controller.signal,
+    () => {},
+    (error) => errors.push(error.message),
+  );
+  await settle();
+  const delays = [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000];
+  for (const delay of delays) {
+    const count = opened.length;
+    t.mock.timers.tick(delay - 1);
+    await settle();
+    assert.equal(opened.length, count, `not before ${delay} ms`);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(opened.length, count + 1, `but after ${delay} ms`);
+  }
+  assert.deepEqual(
+    opened.slice(1).map((at, index) => at - opened[index]),
+    delays,
+  );
+  assert.equal(errors.length, opened.length);
+  controller.abort();
+  await done;
+});
+
+test("an event resets the pause to the first one; an abort during a pause ends following at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  // Three failures, then a stream with one event that ends, then failures again.
+  const { ctx, opened } = scriptedSource(["fail", "fail", "fail", [{ type: "shell.created" }]]);
+  const controller = new AbortController();
+  const seen = [];
+  const done = follow(
+    ctx,
+    ["shell.created"],
+    controller.signal,
+    (event) => seen.push(event),
+    () => {},
+  );
+  await settle();
+  for (const delay of [1000, 2000, 4000, 1000, 2000]) {
+    t.mock.timers.tick(delay);
+    await settle();
+  }
+  assert.deepEqual(opened, [0, 1000, 3000, 7000, 8000, 10_000], "after the event: 1s, then 2s again");
+  assert.deepEqual(seen, [{ type: "shell.created" }]);
+
+  // Now it waits 4s; the abort does not wait for that.
+  let ended = false;
+  void done.then(() => (ended = true));
+  controller.abort();
+  await settle();
+  assert.equal(ended, true, "following ends without any time passing");
+  assert.equal(getEventListeners(controller.signal, "abort").length, 0, "and leaves no listener behind");
+  t.mock.timers.runAll();
+  await settle();
+  assert.equal(opened.length, 6, "nothing is opened after the abort");
 });

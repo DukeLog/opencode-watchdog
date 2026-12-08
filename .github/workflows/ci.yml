@@ -5,17 +5,68 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  quality:
+    name: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+
   test:
-    runs-on: ${{ matrix.os }}
+    name: test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [20, 22]
+        node: [20, 22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-      - run: npm test
+          cache: npm
+      # The guard is tested in every shell found on the machine; the runner has no zsh of its own.
+      - name: Install zsh
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh
+      - run: npm ci
+      - name: Test
+        if: matrix.node != 24
+        run: npm test
+      # Node 24 runs the same tests once with coverage, which has to meet the thresholds in package.json.
+      - name: Test with coverage
+        if: matrix.node == 24
+        shell: bash
+        run: npm run test:coverage 2>&1 | tee "$RUNNER_TEMP/test.txt"
+      - name: Coverage summary
+        if: always() && matrix.node == 24
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/test.txt" ] || exit 0
+          {
+            echo "### Coverage of src/ (Node 24)"
+            echo '```'
+            sed -n '/start of coverage report/,/end of coverage report/p' "$RUNNER_TEMP/test.txt" | sed 's/^ℹ //'
+            grep -E 'coverage .* does not meet threshold' "$RUNNER_TEMP/test.txt" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

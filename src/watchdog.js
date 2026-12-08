@@ -165,7 +165,6 @@ export function waiting(state, io) {
   return alive;
 }
 
-
 // ---------------------------------------------------------------------------------------------
 // Instances and ownership
 
@@ -288,7 +287,19 @@ function reread(state, io, id, info) {
   const entry = state.pending.get(id);
   const known = rec ?? entry.raw;
   if ((known.generation ?? 1) >= GENERATION || info.pid !== known.pid) return;
-  if (rec && !(rec.clock === 0 && rec.rev === 0 && rec.lastReport === 0 && rec.episode.reports === 0 && !rec.checkAt && !rec.killed && !rec.bound)) return;
+  if (
+    rec &&
+    !(
+      rec.clock === 0 &&
+      rec.rev === 0 &&
+      rec.lastReport === 0 &&
+      rec.episode.reports === 0 &&
+      !rec.checkAt &&
+      !rec.killed &&
+      !rec.bound
+    )
+  )
+    return;
   // A record is made from the settings of its owner: without one it is left as it is.
   const owner = ownerOf(state, known);
   if (rec && !owner) return;
@@ -303,7 +314,8 @@ function reread(state, io, id, info) {
     } else if (known.tag === split.tag && known.claim) grant = { tag: known.tag, claim: known.claim };
   }
   // A claim the command is left without is of no use any more: its guard may go.
-  if (known.claim && known.claim !== grant?.claim && !state.obsolete.has(known.claim)) state.obsolete.set(known.claim, state.obs);
+  if (known.claim && known.claim !== grant?.claim && !state.obsolete.has(known.claim))
+    state.obsolete.set(known.claim, state.obs);
   const raw = {
     id,
     sessionID: known.sessionID,
@@ -346,7 +358,13 @@ function onCreated(state, io, info, location) {
   const sessionID = info.metadata?.sessionID;
   const stale = Number.isFinite(started) && io.wall() - started > STALE_EVENT;
   const running = !info.status || info.status === "running";
-  if (stale || !running || typeof sessionID !== "string" || typeof info.file !== "string" || typeof location?.directory !== "string") {
+  if (
+    stale ||
+    !running ||
+    typeof sessionID !== "string" ||
+    typeof info.file !== "string" ||
+    typeof location?.directory !== "string"
+  ) {
     return void bury(state, id);
   }
 
@@ -418,7 +436,8 @@ function release(state, io, pid) {
 function onGone(state, id, claim = null) {
   if (typeof id !== "string") return;
   const known = state.shells.get(id) ?? state.pending.get(id)?.raw;
-  for (const obsolete of [claim, known?.claim]) if (obsolete && !state.obsolete.has(obsolete)) state.obsolete.set(obsolete, state.obs);
+  for (const obsolete of [claim, known?.claim])
+    if (obsolete && !state.obsolete.has(obsolete)) state.obsolete.set(obsolete, state.obs);
   state.shells.delete(id);
   state.pending.delete(id);
   bury(state, id);
@@ -561,7 +580,9 @@ function noteWhere(state, sessionID, at, created) {
 /** Where a child's parent is known to be, from the parent's own events: { parentDir, parentWorkspace }. */
 function parentWhere(state, parentID) {
   const where = state.whereabouts.get(parentID);
-  return where ? { parentDir: where.dir, parentWorkspace: where.workspace } : { parentDir: null, parentWorkspace: undefined };
+  return where
+    ? { parentDir: where.dir, parentWorkspace: where.workspace }
+    : { parentDir: null, parentWorkspace: undefined };
 }
 
 function onSessionCreated(state, io, inst, data, event) {
@@ -611,7 +632,9 @@ async function locate(state, io, inst, parentID, job) {
   }
   if (state.locating.get(parentID) !== job) return;
   state.locating.delete(parentID);
-  const waiting = [...state.children.values()].filter((child) => child.parentID === parentID && child.parentDir === null);
+  const waiting = [...state.children.values()].filter(
+    (child) => child.parentID === parentID && child.parentDir === null,
+  );
   // Nobody to tell about them.
   if (error && isNotFound(error)) {
     state.parentRetry.delete(parentID);
@@ -849,10 +872,12 @@ function sweep({ state, io }) {
     if (fresh.length) state.notices.set(sessionID, fresh);
     else state.notices.delete(sessionID);
   }
-  for (const [sessionID, at] of state.lookupFailed) if (io.mono() - at >= LOOKUP_RETRY) state.lookupFailed.delete(sessionID);
+  for (const [sessionID, at] of state.lookupFailed)
+    if (io.mono() - at >= LOOKUP_RETRY) state.lookupFailed.delete(sessionID);
   // A child that has done nothing for hours is forgotten; if it acts again, it is found again.
   for (const child of [...state.children.values()]) {
-    if (child.phase !== "running" && !child.checkAt && state.obs - child.seenAt > CHILD_IDLE_TTL) dropChild(state, child.id);
+    if (child.phase !== "running" && !child.checkAt && state.obs - child.seenAt > CHILD_IDLE_TTL)
+      dropChild(state, child.id);
   }
   const watched = new Set();
   for (const rec of state.shells.values()) watched.add(rec.sessionID);
@@ -861,7 +886,8 @@ function sweep({ state, io }) {
     book.wakes = book.wakes.filter((at) => state.obs - at < DAY);
     // What was sent last is remembered for a day: with resume off it decides whether more may follow.
     const recent = book.sentObs !== null && state.obs - book.sentObs < DAY;
-    if (!book.wakes.length && !recent && !watched.has(sessionID) && !state.notices.has(sessionID)) state.sessions.delete(sessionID);
+    if (!book.wakes.length && !recent && !watched.has(sessionID) && !state.notices.has(sessionID))
+      state.sessions.delete(sessionID);
   }
 }
 
@@ -926,7 +952,8 @@ export function takeLines(buffer, skipFirst) {
   let end = buffer.length - 1;
   while (end >= from && !isTerminator(buffer[end])) end--;
   if (end >= from) return { text: buffer.subarray(from, end + 1).toString("utf8"), consumed: end + 1 };
-  if (buffer.length - from >= MAX_LINE) return { text: buffer.subarray(from).toString("utf8"), consumed: buffer.length };
+  if (buffer.length - from >= MAX_LINE)
+    return { text: buffer.subarray(from).toString("utf8"), consumed: buffer.length };
   return { text: "", consumed: from };
 }
 
@@ -963,7 +990,14 @@ async function observe({ state, io, held, delta, gap }) {
       if (!current()) continue;
       // Another file, or a truncated one: read it from the start.
       const restart = (rec.ino !== null && info.ino !== rec.ino) || info.size < rec.offset;
-      seen = { ino: info.ino, size: info.size, offset: restart ? 0 : rec.offset, grew: restart || info.size !== rec.size, lines: [], sampled: false };
+      seen = {
+        ino: info.ino,
+        size: info.size,
+        offset: restart ? 0 : rec.offset,
+        grew: restart || info.size !== rec.size,
+        lines: [],
+        sampled: false,
+      };
       if (seen.grew && info.size > seen.offset) {
         let start = seen.offset;
         if (info.size - start > MAX_READ) {
@@ -1023,7 +1057,8 @@ function unbind(state, rec, why) {
  */
 async function bind({ state, io, held }) {
   for (const rec of [...state.shells.values()]) {
-    const waiting = () => state.shells.get(rec.id) === rec && rec.tag !== null && !rec.bound && ownerOf(state, rec) !== null;
+    const waiting = () =>
+      state.shells.get(rec.id) === rec && rec.tag !== null && !rec.bound && ownerOf(state, rec) !== null;
     if (!waiting()) continue;
     let claimed;
     try {
@@ -1159,7 +1194,8 @@ async function deliver(run) {
     if (!owner) continue;
     expireSnooze(rec, owner.options);
     const decision = decide(rec, owner.options);
-    if (decision.stall || decision.periodic) batchOf(rec.sessionID, owner).items.push({ rec, owner, decision, rev: rec.rev });
+    if (decision.stall || decision.periodic)
+      batchOf(rec.sessionID, owner).items.push({ rec, owner, decision, rev: rec.rev });
   }
   // A child is reported to its parent, together with the parent's own commands.
   for (const child of state.children.values()) {
@@ -1168,15 +1204,23 @@ async function deliver(run) {
     settleChild(child, owner.options);
     expireChildSnooze(child, owner.options);
     const decision = decideChild(child, owner.options);
-    if (decision.stall) batchOf(child.parentID, owner).children.push({ child, owner, decision, rev: child.rev, seq: child.seq });
+    if (decision.stall)
+      batchOf(child.parentID, owner).children.push({ child, owner, decision, rev: child.rev, seq: child.seq });
   }
   for (const [sessionID, notices] of state.notices) {
     const owner = ownerOf(state, notices[0]);
     if (owner) batchOf(sessionID, owner);
   }
   for (const [sessionID, batch] of batches) batch.owner = delivererOf(state, sessionID, batch);
-  // Sessions are independent: one that hangs must not hold back the others.
-  await Promise.allSettled([...batches].map(([sessionID, batch]) => deliverSession(run, sessionID, batch)));
+  // Sessions are independent: one that hangs or fails must not hold back the others.
+  const sessions = [...batches];
+  const results = await Promise.allSettled(sessions.map(([sessionID, batch]) => deliverSession(run, sessionID, batch)));
+  for (const [index, result] of results.entries()) {
+    if (result.status !== "rejected") continue;
+    const [sessionID, batch] = sessions[index];
+    const error = String(result.reason?.stack ?? result.reason);
+    (batch.owner.io ?? run.io).log({ kind: "deliver-error", sessionID, error });
+  }
 }
 
 /**
@@ -1224,10 +1268,15 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, batch) {
   // Every command and every child is decided by its own owner, the message goes out through the
   // session's; none of them may have changed meanwhile.
   const current = (item) =>
-    state.shells.get(item.rec.id) === item.rec && item.rec.rev === item.rev && !item.rec.killed && ownerOf(state, item.rec) === item.owner;
+    state.shells.get(item.rec.id) === item.rec &&
+    item.rec.rev === item.rev &&
+    !item.rec.killed &&
+    ownerOf(state, item.rec) === item.owner;
   // A child is reported by its owner only: a parent that moved meanwhile has another one.
   const currentChild = (item) =>
-    state.children.get(item.child.id) === item.child && item.child.rev === item.rev && ownerOfChild(state, item.child) === item.owner;
+    state.children.get(item.child.id) === item.child &&
+    item.child.rev === item.rev &&
+    ownerOfChild(state, item.child) === item.owner;
   let live = items.filter((item) => current(item) && wanted(item));
   let kids = children.filter((item) => currentChild(item) && wanted(item));
   await Promise.all([
@@ -1276,10 +1325,14 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, batch) {
   const blocks = entries.map((entry) => entry.block);
   const texts = notices.map((notice) => notice.text);
   const lastWake = options.maxWakes > 0 && book.wakes.length + 1 === options.maxWakes;
-  const footer = lastWake && entries.some((entry) => entry.stall) ? budgetFooter(options.maxWakes, DAY - (state.obs - (book.wakes[0] ?? state.obs))) : "";
+  const footer =
+    lastWake && entries.some((entry) => entry.stall)
+      ? budgetFooter(options.maxWakes, DAY - (state.obs - (book.wakes[0] ?? state.obs)))
+      : "";
   let layout = layoutMessage(blocks, texts, footer);
   // The footer speaks of a stall report that uses the budget up: without one in the message, it goes.
-  if (footer && !entries.some((entry) => entry.stall && layout.shown.has(entry.block.id))) layout = layoutMessage(blocks, texts, "");
+  if (footer && !entries.some((entry) => entry.stall && layout.shown.has(entry.block.id)))
+    layout = layoutMessage(blocks, texts, "");
   const sent = [];
   for (const entry of entries) {
     if (layout.shown.has(entry.block.id)) {
@@ -1301,9 +1354,18 @@ async function deliverSession({ state, io: tickIO, held }, sessionID, batch) {
   // Whatever happens to this call, it was the attempt: counters already moved, so a failing API is
   // not hammered on every tick.
   try {
-    await withTimeout(owner.ctx.session.synthetic({ sessionID, text: layout.text, delivery: "queue", resume: options.resume }), API_TIMEOUT);
+    await withTimeout(
+      owner.ctx.session.synthetic({ sessionID, text: layout.text, delivery: "queue", resume: options.resume }),
+      API_TIMEOUT,
+    );
     const ids = (map) => sent.filter((entry) => map.get(entry.rec.id) === entry.rec).map((entry) => entry.rec.id);
-    io.log({ kind: "report", sessionID, shells: ids(state.shells), subagents: ids(state.children), notices: layout.shownNotices.size });
+    io.log({
+      kind: "report",
+      sessionID,
+      shells: ids(state.shells),
+      subagents: ids(state.children),
+      notices: layout.shownNotices.size,
+    });
   } catch (error) {
     io.log({ kind: "send-failed", sessionID, error: String(error?.message ?? error) });
   }
@@ -1375,7 +1437,8 @@ function listText(state, inst, sessionID) {
   for (const rec of state.shells.values()) {
     if (rec.sessionID === sessionID) blocks.push(statusBlock(rec, (ownerOf(state, rec) ?? inst).options));
   }
-  for (const child of childrenOf(state, sessionID)) blocks.push(childText(state, child, ownerOfChild(state, child).options));
+  for (const child of childrenOf(state, sessionID))
+    blocks.push(childText(state, child, ownerOfChild(state, child).options));
   if (!blocks.length) return "No shell command or subagent of this session is being watched right now.";
   return blocks.join("\n\n");
 }
@@ -1391,7 +1454,9 @@ export async function toolCall(state, io, inst, input, sessionID) {
   const id = typeof args.id === "string" ? args.id.trim() : "";
   if (!id) {
     const list = listText(state, inst, sessionID);
-    return given.some((key) => key !== "id") ? `Nothing was changed: give the id of the command (sh_…) or subagent (ses_…).\n\n${list}` : list;
+    return given.some((key) => key !== "id")
+      ? `Nothing was changed: give the id of the command (sh_…) or subagent (ses_…).\n\n${list}`
+      : list;
   }
   if (id.startsWith("ses_")) return childTool(state, io, inst, args, given, sessionID, id);
 
@@ -1411,7 +1476,8 @@ export async function toolCall(state, io, inst, input, sessionID) {
   const parsed = parseSettings(settingPairs);
   errors.push(...parsed.errors.map((error) => error.text));
   const { patch } = parsed;
-  if (args.off !== undefined && args.off !== null && typeof args.off !== "boolean") errors.push("off must be true or false");
+  if (args.off !== undefined && args.off !== null && typeof args.off !== "boolean")
+    errors.push("off must be true or false");
   let snooze;
   if (args.snooze !== undefined && args.snooze !== null) {
     snooze = parseDuration(args.snooze);
@@ -1441,7 +1507,8 @@ export async function toolCall(state, io, inst, input, sessionID) {
       const settling = settleStop(state, io, own.claim);
       settling.catch(() => {});
       await withTimeout(settling, API_TIMEOUT);
-      withdrawn = "\nThe stop that was asked for is taken back; if the guard of the command has already seen it, the command is being stopped all the same.";
+      withdrawn =
+        "\nThe stop that was asked for is taken back; if the guard of the command has already seen it, the command is being stopped all the same.";
     } catch (error) {
       withdrawn = `\nThe stop that was asked for could NOT be taken back yet (${errorCode(error)}): the command may still be stopped. The watchdog keeps trying.`;
       log(state, io, own, { kind: "withdraw-failed", id, error: errorCode(error) });
@@ -1470,12 +1537,14 @@ function childTool(state, io, inst, args, given, sessionID, id) {
   for (const key of given) {
     if (key === "id" || key === "off" || key === "snooze") continue;
     if (key === "silence" || key === "loop") pairs.push([key, args[key]]);
-    else if (TOOL_FIELDS.has(key)) errors.push(`${key} is for shell commands; a subagent takes silence, loop (on or off), snooze and off`);
+    else if (TOOL_FIELDS.has(key))
+      errors.push(`${key} is for shell commands; a subagent takes silence, loop (on or off), snooze and off`);
     else errors.push(`unknown field "${key}"`);
   }
   const { patch, errors: invalid } = parseChildSettings(pairs);
   errors.push(...invalid);
-  if (args.off !== undefined && args.off !== null && typeof args.off !== "boolean") errors.push("off must be true or false");
+  if (args.off !== undefined && args.off !== null && typeof args.off !== "boolean")
+    errors.push("off must be true or false");
   let snooze;
   if (args.snooze !== undefined && args.snooze !== null) {
     snooze = parseDuration(args.snooze);

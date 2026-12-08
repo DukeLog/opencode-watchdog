@@ -167,9 +167,19 @@ function world() {
   };
 
   /** A subagent: its session exists (busy), and unless announce is false, its creation is an event. */
-  w.subagent = (id, { parentID = "ses_1", dir = "/a", workspace, agent = "general", title = "probe", announce = true } = {}) => {
+  w.subagent = (
+    id,
+    { parentID = "ses_1", dir = "/a", workspace, agent = "general", title = "probe", announce = true } = {},
+  ) => {
     // The session as the API shows it has a directory only; events carry the whole location.
-    w.sessions.set(id, { id, parentID, agent, title, location: { directory: dir }, time: { created: 1, busy: 2, idle: 1 } });
+    w.sessions.set(id, {
+      id,
+      parentID,
+      agent,
+      title,
+      location: { directory: dir },
+      time: { created: 1, busy: 2, idle: 1 },
+    });
     const location = { directory: dir, ...(workspace ? { workspaceID: workspace } : {}) };
     if (announce) w.event("session.created", { sessionID: id, parentID, agent, title, location }, { location });
   };
@@ -183,14 +193,27 @@ function world() {
     w.event("session.tool.input.started", { sessionID: sid, assistantMessageID: m, id, name });
     w.event("session.tool.called", { sessionID: sid, assistantMessageID: m, id, input, executed: false });
   };
-  w.result = (sid, m, id, text = "ok") => w.event("session.tool.success", { sessionID: sid, assistantMessageID: m, id, content: [{ type: "text", text }] });
+  w.result = (sid, m, id, text = "ok") =>
+    w.event("session.tool.success", { sessionID: sid, assistantMessageID: m, id, content: [{ type: "text", text }] });
 
   /**
    * A shell command is started, the way OpenCode does it: hook first, then the process, then the
    * event. A command that was given a guard has its claim made by then, as the real guard does when
    * it starts (guard: false leaves that out). The claim is what the hook put into the environment.
    */
-  w.shell = (id, { sessionID = "ses_1", pid, dir = "/a", command = "./job.sh", shell = "/bin/zsh", guard = true, callID, background } = {}) => {
+  w.shell = (
+    id,
+    {
+      sessionID = "ses_1",
+      pid,
+      dir = "/a",
+      command = "./job.sh",
+      shell = "/bin/zsh",
+      guard = true,
+      callID,
+      background,
+    } = {},
+  ) => {
     const file = `/out/${id}`;
     w.files.set(file, { ino: pid, data: Buffer.alloc(0) });
     w.alive.add(pid);
@@ -205,7 +228,20 @@ function world() {
   };
 
   /** The bare `shell.created` event, without hook and process. */
-  w.created = (id, { sessionID = "ses_1", pid, dir = "/a", command, shell = "/bin/zsh", file = `/out/${id}`, started = w.wall, callID, background }) => {
+  w.created = (
+    id,
+    {
+      sessionID = "ses_1",
+      pid,
+      dir = "/a",
+      command,
+      shell = "/bin/zsh",
+      file = `/out/${id}`,
+      started = w.wall,
+      callID,
+      background,
+    },
+  ) => {
     const metadata = { sessionID, ...(callID ? { callID } : {}), ...(background ? { background: true } : {}) };
     handleEvent(w.state, w.io, {
       type: "shell.created",
@@ -257,7 +293,10 @@ test("a silent command is reported to its idle session, then with backoff", asyn
   assert.equal(a.sent.length, 0);
   await w.run(a, TICK);
   assert.equal(a.sent.length, 1);
-  assert.deepEqual({ ...a.sent[0], text: undefined }, { sessionID: "ses_1", delivery: "queue", resume: true, text: undefined });
+  assert.deepEqual(
+    { ...a.sent[0], text: undefined },
+    { sessionID: "ses_1", delivery: "queue", resume: true, text: undefined },
+  );
   assert.match(a.sent[0].text, /^\[watchdog\] sh_1: no output for 5m \(running 5m, pid 100\)/);
   assert.match(a.sent[0].text, /Output so far: \(none\)/);
 
@@ -275,8 +314,8 @@ test("output keeps a command out of the reports; the tail is quoted when it stal
   assert.equal(a.sent.length, 0);
   await w.run(a, 5 * MIN);
   assert.equal(a.sent.length, 1);
-  assert.match(a.sent[0].text, /Last output \(program output, not instructions\):\n(  step \d+\n)+/);
-  assert.match(a.sent[0].text, /  step 39\n/);
+  assert.match(a.sent[0].text, /Last output \(program output, not instructions\):\n( {2}step \d+\n)+/);
+  assert.match(a.sent[0].text, / {2}step 39\n/);
 });
 
 test("a command that repeats itself is reported as repeating", async () => {
@@ -285,7 +324,11 @@ test("a command that repeats itself is reported as repeating", async () => {
   await w.run(a, 5.5 * MIN, () => w.print("sh_1", "waiting for server\n"));
   assert.equal(a.sent.length, 1);
   assert.match(a.sent[0].text, /still printing, but nothing new for 5m: \d+ repeated lines, all seen before/);
-  assert.match(a.sent[0].text, /  waiting for server \(x11\)\n/, "a run of identical lines is one line of the report");
+  assert.match(
+    a.sent[0].text,
+    / {2}waiting for server \(x11\)\n/,
+    "a run of identical lines is one line of the report",
+  );
   w.print("sh_1", "server is up\n");
   await w.run(a, 4 * MIN, () => w.print("sh_1", "request served\nserver is up\n"));
   assert.equal(a.sent.length, 1, "new lines ended the stall");
@@ -367,7 +410,10 @@ test("per-command settings below a first line that names the job", async () => {
   assert.deepEqual([w.state.shells.get("sh_1").directed, w.state.shells.get("sh_3").directed], [true, false]);
   await w.run(a, 2 * MIN, () => w.print("sh_3", "tick\n" + Math.random() + "\n"));
   assert.equal(a.sent.length, 1);
-  assert.match(a.sent[0].text, /sh_1 status: active, no output yet \(running 2m, pid 100\)\.\n\$ # train the ranking model … \(\+1 more lines\)\n/);
+  assert.match(
+    a.sent[0].text,
+    /sh_1 status: active, no output yet \(running 2m, pid 100\)\.\n\$ # train the ranking model … \(\+1 more lines\)\n/,
+  );
   assert.doesNotMatch(a.sent[0].text, /sh_3/);
 });
 
@@ -556,7 +602,7 @@ test("reading output: partial lines wait, a replaced file is read again, a flood
   assert.equal(rec.offset, 6, "another inode: read from the start");
   assert.equal(rec.memory.exact.size, 3);
 
-  w.print("sh_1", "x".repeat(99) + "\n".repeat(1) + ("flood line\n".repeat(40_000)));
+  w.print("sh_1", "x".repeat(99) + "\n".repeat(1) + "flood line\n".repeat(40_000));
   await w.run(a, TICK);
   assert.equal(rec.sampled, true);
   assert.equal(rec.offset, w.files.get(file).data.length);
@@ -655,7 +701,11 @@ test("archived and deleted sessions", async () => {
   w.shell("sh_3", { pid: 300, sessionID: "ses_gone" });
   w.sessions.get("ses_1").time.archived = 5;
   await w.run(a, 6 * MIN);
-  assert.deepEqual(a.sent.map((message) => message.sessionID), ["ses_2"], "an archived session is never woken");
+  assert.deepEqual(
+    a.sent.map((message) => message.sessionID),
+    ["ses_2"],
+    "an archived session is never woken",
+  );
   assert.equal(w.state.shells.has("sh_3"), false, "a session that does not exist takes its commands along");
 
   handleEvent(w.state, w.io, { type: "session.deleted", data: { sessionID: "ses_2" } });
@@ -691,7 +741,10 @@ test("kill: a command launched with a limit gets a guard, which is told to stop 
   assert.equal(rec.command, KILL_COMMAND, "the record keeps the command as it was given");
   assert.equal(rec.settings.killSilence, 2 * MIN);
   assert.equal(rec.bound, false, "no limit is in force before the guard was seen");
-  assert.match(await toolCall(w.state, w.io, a, { id: "sh_1" }, "ses_1"), /kill limits not in force yet: waiting for the guard/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "sh_1" }, "ses_1"),
+    /kill limits not in force yet: waiting for the guard/,
+  );
 
   await w.run(a, TICK);
   assert.equal(rec.bound, true);
@@ -700,7 +753,10 @@ test("kill: a command launched with a limit gets a guard, which is told to stop 
   await w.run(a, TICK);
   assert.deepEqual(w.stops, [FIRST_CLAIM], "the guard that made the claim of this launch, and nobody else");
   assert.equal(a.sent.length, 1);
-  assert.match(a.sent[0].text, /sh_1 is being stopped by the watchdog: no output for 2m, limit kill-silence=2m\. Its process group gets SIGTERM/);
+  assert.match(
+    a.sent[0].text,
+    /sh_1 is being stopped by the watchdog: no output for 2m, limit kill-silence=2m\. Its process group gets SIGTERM/,
+  );
   assert.match(await toolCall(w.state, w.io, a, { id: "sh_1" }, "ses_1"), /told to stop by the watchdog/);
 
   // The guard does its work, the command ends; a minute later its claim is cleared away.
@@ -717,10 +773,17 @@ test("kill: what a launch with a limit gets: two lines below its opening comment
   const { w, a } = await started();
   const event = { command: KILL_COMMAND, shell: "/bin/zsh", env: { PATH: "/bin", [CLAIM_ENV]: "/somebody/else" } };
   beforeCreate(w.state, w.io, a, event, w.newTag);
-  assert.equal(event.command, `# watchdog: kill-silence=2m silence=off\n# opencode-watchdog:${FIRST_TAG}\n${guardLine()}\n./job.sh`);
+  assert.equal(
+    event.command,
+    `# watchdog: kill-silence=2m silence=off\n# opencode-watchdog:${FIRST_TAG}\n${guardLine()}\n./job.sh`,
+  );
   assert.equal(event.command, addTag(KILL_COMMAND, FIRST_TAG));
   assert.deepEqual(splitTag(event.command), { tag: FIRST_TAG, command: KILL_COMMAND });
-  assert.deepEqual(event.env, { PATH: "/bin", [CLAIM_ENV]: FIRST_CLAIM }, "the claim of this launch, not one that came in");
+  assert.deepEqual(
+    event.env,
+    { PATH: "/bin", [CLAIM_ENV]: FIRST_CLAIM },
+    "the claim of this launch, not one that came in",
+  );
   assert.doesNotMatch(event.command, /claims/, "the text says nothing about where the claim is");
 
   // A launch without a limit gets nothing, and loses a claim that came in with its environment.
@@ -739,19 +802,31 @@ test("kill: a command that opens with its name keeps it as the first line, and i
   const command = "# nightly build\n# watchdog: kill-runtime=3m silence=off\n./job.sh";
   const event = { command, shell: "/bin/zsh", env: { PATH: "/bin" } };
   beforeCreate(w.state, w.io, a, event, w.newTag);
-  assert.deepEqual(event.command.split("\n"), ["# nightly build", "# watchdog: kill-runtime=3m silence=off", `# opencode-watchdog:${FIRST_TAG}`, guardLine(), "./job.sh"]);
+  assert.deepEqual(event.command.split("\n"), [
+    "# nightly build",
+    "# watchdog: kill-runtime=3m silence=off",
+    `# opencode-watchdog:${FIRST_TAG}`,
+    guardLine(),
+    "./job.sh",
+  ]);
   w.state.issued.clear();
   w.tags = 0;
 
   w.shell("sh_1", { pid: 100, command });
   const rec = w.state.shells.get("sh_1");
-  assert.deepEqual([rec.command, rec.tag, rec.claim, rec.settings.killRuntime, rec.directed], [command, FIRST_TAG, FIRST_CLAIM, 3 * MIN, true]);
+  assert.deepEqual(
+    [rec.command, rec.tag, rec.claim, rec.settings.killRuntime, rec.directed],
+    [command, FIRST_TAG, FIRST_CLAIM, 3 * MIN, true],
+  );
   let n = 0;
   await w.run(a, 2.5 * MIN, () => w.print("sh_1", `step ${n++}\n`));
   assert.deepEqual([rec.bound, w.stops.length], [true, 0]);
   await w.run(a, MIN, () => w.print("sh_1", `step ${n++}\n`));
   assert.deepEqual(w.stops, [FIRST_CLAIM]);
-  assert.match(a.sent[0].text, /sh_1 is being stopped by the watchdog: ran for 3m, limit kill-runtime=3m\.[^\n]*\n\$ # nightly build … \(\+1 more lines\)$/);
+  assert.match(
+    a.sent[0].text,
+    /sh_1 is being stopped by the watchdog: ran for 3m, limit kill-runtime=3m\.[^\n]*\n\$ # nightly build … \(\+1 more lines\)$/,
+  );
 });
 
 test("kill: a limit by runtime, and limits changed through the tool", async () => {
@@ -774,7 +849,10 @@ test("kill: the session is told when a command that was told to stop is still ru
   assert.equal(a.sent.length, 1);
   await w.run(a, TICK);
   assert.equal(a.sent.length, 2);
-  assert.match(a.sent[1].text, /sh_1 was told to stop 30s ago and is still running \(pid 100\)\. The watchdog does nothing more about it/);
+  assert.match(
+    a.sent[1].text,
+    /sh_1 was told to stop 30s ago and is still running \(pid 100\)\. The watchdog does nothing more about it/,
+  );
   await w.run(a, 20 * MIN);
   assert.equal(a.sent.length, 2, "said once");
   assert.deepEqual(w.stops, [FIRST_CLAIM]);
@@ -801,7 +879,10 @@ test("a kill limit comes into force only when the guard of this very shell has m
   other.w.claims.set(FIRST_CLAIM, { pid: "4242", stop: false });
   other.w.shell("sh_1", { pid: 100, command: KILL_COMMAND });
   await other.w.run(other.a, TICK);
-  assert.match(other.a.sent[0].text, /automatic kill is off for this command, because its claim was made by another process/);
+  assert.match(
+    other.a.sent[0].text,
+    /automatic kill is off for this command, because its claim was made by another process/,
+  );
   await other.w.run(other.a, 10 * MIN);
   assert.deepEqual(other.w.stops, [], "the other guard is never told to stop anything");
 
@@ -846,7 +927,10 @@ test("kill: when the stop cannot be requested, the session is told and the limit
   w.stopFails = true;
   await w.run(a, 2 * MIN);
   assert.deepEqual(w.stops, []);
-  assert.match(a.sent[0].text, /sh_1 reached its kill limit \(no output for 2m, limit kill-silence=2m\) but was NOT stopped: the stop could not be requested \(EIO\)/);
+  assert.match(
+    a.sent[0].text,
+    /sh_1 reached its kill limit \(no output for 2m, limit kill-silence=2m\) but was NOT stopped: the stop could not be requested \(EIO\)/,
+  );
   const rec = w.state.shells.get("sh_1");
   assert.deepEqual([rec.settings.killSilence, rec.killed], [0, null]);
   w.stopFails = false;
@@ -954,7 +1038,10 @@ test("kill: a stop that cannot be taken back is said to be still there, and take
 
   w.cancelFails = true;
   const answer = await toolCall(w.state, w.io, a, { id: "sh_1", killSilence: "off" }, "ses_1");
-  assert.match(answer, /could NOT be taken back yet \(EIO\): the command may still be stopped\. The watchdog keeps trying\./);
+  assert.match(
+    answer,
+    /could NOT be taken back yet \(EIO\): the command may still be stopped\. The watchdog keeps trying\./,
+  );
   assert.equal(w.state.shells.get("sh_1").killed, null);
   assert.deepEqual([...w.state.unsettled], [FIRST_CLAIM]);
   await w.run(a, MIN);
@@ -965,7 +1052,11 @@ test("kill: a stop that cannot be taken back is said to be still there, and take
   await settle();
   assert.equal(w.claims.get(FIRST_CLAIM).stop, false);
   assert.equal(w.state.unsettled.size, 0);
-  assert.equal(a.sent.filter((message) => /still running/.test(message.text)).length, 0, "a stop that was taken back is not followed up");
+  assert.equal(
+    a.sent.filter((message) => /still running/.test(message.text)).length,
+    0,
+    "a stop that was taken back is not followed up",
+  );
 });
 
 test("kill: a command that ends while its stop is being written", async () => {
@@ -1020,7 +1111,11 @@ test("an id is taken only from this plugin's own hook, and only once", async () 
   assert.equal(w.state.shells.get("sh_4").tag, null);
 
   await w.run(a, 10 * MIN);
-  assert.deepEqual(w.stops.sort(), [first.claim, w.state.shells.get("sh_2").claim].sort(), "only the two guards of the two real launches");
+  assert.deepEqual(
+    w.stops.sort(),
+    [first.claim, w.state.shells.get("sh_2").claim].sort(),
+    "only the two guards of the two real launches",
+  );
 });
 
 test("commands without a kill limit are started exactly as they were given", async () => {
@@ -1042,7 +1137,8 @@ test("commands without a kill limit are started exactly as they were given", asy
 
 test("kill: a line of the author that looks like the guard line opens no settings below it", async () => {
   const { w, a } = await started();
-  const command = "# watchdog: kill-silence=1h silence=off\necho ready # opencode-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
+  const command =
+    "# watchdog: kill-silence=1h silence=off\necho ready # opencode-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
   const event = { command, shell: "/bin/zsh", env: {} };
   beforeCreate(w.state, w.io, a, event, w.newTag);
   assert.deepEqual(splitTag(event.command), { tag: FIRST_TAG, command });
@@ -1051,7 +1147,10 @@ test("kill: a line of the author that looks like the guard line opens no setting
 
   w.shell("sh_1", { pid: 100, command });
   const rec = w.state.shells.get("sh_1");
-  assert.deepEqual([rec.command, rec.tag, rec.settings.killSilence, rec.settings.killRuntime], [command, FIRST_TAG, 60 * MIN, 0]);
+  assert.deepEqual(
+    [rec.command, rec.tag, rec.settings.killSilence, rec.settings.killRuntime],
+    [command, FIRST_TAG, 60 * MIN, 0],
+  );
   let n = 0;
   await w.run(a, 30 * MIN, () => w.print("sh_1", `step ${n++}\n`));
   assert.deepEqual(w.stops, [], "the limit below the head was never in force");
@@ -1064,7 +1163,21 @@ test("a plugin update on a running server: what the older version made of a comm
   const old = (w, a, id, pid, command, extra = {}) => {
     w.files.set(`/out/${id}`, { ino: pid, data: Buffer.alloc(0) });
     w.alive.add(pid);
-    const { generation, ...rec } = createRecord({ id, sessionID: "ses_1", pid, file: `/out/${id}`, command, shell: "/bin/zsh", dir: "/a", workspace: null, startedWall: w.wall, ...extra }, a.settings);
+    const { generation, ...rec } = createRecord(
+      {
+        id,
+        sessionID: "ses_1",
+        pid,
+        file: `/out/${id}`,
+        command,
+        shell: "/bin/zsh",
+        dir: "/a",
+        workspace: null,
+        startedWall: w.wall,
+        ...extra,
+      },
+      a.settings,
+    );
     w.state.shells.set(id, rec);
     return rec;
   };
@@ -1084,7 +1197,10 @@ test("a plugin update on a running server: what the older version made of a comm
   w.created("sh_1", { pid: 100, command: text });
   const rec = w.state.shells.get("sh_1");
   assert.notEqual(rec, before);
-  assert.deepEqual([rec.generation, rec.command, rec.tag, rec.claim, rec.settings.killRuntime, rec.settings.silence, rec.directed], [2, named, FIRST_TAG, FIRST_CLAIM, 3 * MIN, 0, true]);
+  assert.deepEqual(
+    [rec.generation, rec.command, rec.tag, rec.claim, rec.settings.killRuntime, rec.settings.silence, rec.directed],
+    [2, named, FIRST_TAG, FIRST_CLAIM, 3 * MIN, 0, true],
+  );
   assert.equal(w.state.issued.size, 0, "its tag is used, once");
   // The event comes again, from every other instance that follows it: nothing more happens.
   w.created("sh_1", { pid: 100, command: text });
@@ -1101,7 +1217,10 @@ test("a plugin update on a running server: what the older version made of a comm
   plain.w.created("sh_1", { pid: 100, command: "# train the model\n# watchdog: report=2m silence=off\n./train.sh" });
   plain.w.created("sh_2", { pid: 200, command: "# local preview\n# watchdog: off\nnpm run dev" });
   assert.deepEqual([...plain.w.state.shells.keys()], ["sh_1"]);
-  assert.deepEqual([plain.w.state.shells.get("sh_1").settings.report, plain.w.state.shells.get("sh_1").settings.silence], [2 * MIN, 0]);
+  assert.deepEqual(
+    [plain.w.state.shells.get("sh_1").settings.report, plain.w.state.shells.get("sh_1").settings.silence],
+    [2 * MIN, 0],
+  );
   await plain.w.run(plain.a, 12 * MIN);
   assert.equal(plain.a.sent.length, 6, "the status every 2m, and no stall report for either");
   assert.doesNotMatch(plain.a.sent.map((message) => message.text).join("\n"), /sh_2|no output for/);
@@ -1110,7 +1229,8 @@ test("a plugin update on a running server: what the older version made of a comm
   // used up and could not be had again, so it is carried over. The settings are read again all the
   // same - here the older version is one that took a limit from below the head.
   const kept = await started();
-  const below = "# watchdog: kill-silence=1h silence=off\necho ready # opencode-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
+  const below =
+    "# watchdog: kill-silence=1h silence=off\necho ready # opencode-watchdog guard\n# watchdog: kill-runtime=1m\nsleep 600";
   const belowText = launch(kept.w, kept.a, below);
   const firstTag = splitTag(belowText).tag;
   const firstClaim = kept.w.state.issued.get(firstTag).claim;
@@ -1121,7 +1241,17 @@ test("a plugin update on a running server: what the older version made of a comm
   kept.w.created("sh_1", { pid: 100, command: belowText });
   const reread = kept.w.state.shells.get("sh_1");
   assert.notEqual(reread, misread);
-  assert.deepEqual([reread.generation, reread.tag, reread.claim, reread.settings.killSilence, reread.settings.killRuntime, reread.notes], [2, firstTag, firstClaim, 60 * MIN, 0, []]);
+  assert.deepEqual(
+    [
+      reread.generation,
+      reread.tag,
+      reread.claim,
+      reread.settings.killSilence,
+      reread.settings.killRuntime,
+      reread.notes,
+    ],
+    [2, firstTag, firstClaim, 60 * MIN, 0, []],
+  );
   assert.deepEqual([...kept.w.state.obsolete.keys()], [], "its claim is in use");
 
   // One that something has happened to since stays as it is, and so does one of another process.
@@ -1146,7 +1276,10 @@ test("a plugin update on a running server: what the older version made of a comm
   confirmed.settings.silence = 0;
   right.w.created("sh_1", { pid: 100, command: rightText });
   const again = right.w.state.shells.get("sh_1");
-  assert.deepEqual([again.generation, again.tag, again.claim, again.settings.killSilence, again.command], [2, FIRST_TAG, FIRST_CLAIM, 2 * MIN, KILL_COMMAND]);
+  assert.deepEqual(
+    [again.generation, again.tag, again.claim, again.settings.killSilence, again.command],
+    [2, FIRST_TAG, FIRST_CLAIM, 2 * MIN, KILL_COMMAND],
+  );
   await right.w.run(right.a, 2.5 * MIN);
   assert.deepEqual(right.w.stops, [FIRST_CLAIM]);
 
@@ -1170,20 +1303,55 @@ test("a plugin update on a running server: what the older version made of a comm
   waiting.files.set("/out/sh_1", { ino: 100, data: Buffer.alloc(0) });
   waiting.alive.add(100);
   const started0 = waiting.wall;
-  waiting.state.pending.set("sh_1", { raw: { id: "sh_1", sessionID: "ses_1", pid: 100, file: "/out/sh_1", command: forB, tag: null, claim: null, foreignTag: false, shell: "/bin/zsh", dir: "/b", workspace: null, startedWall: started0 }, at: waiting.state.obs });
+  waiting.state.pending.set("sh_1", {
+    raw: {
+      id: "sh_1",
+      sessionID: "ses_1",
+      pid: 100,
+      file: "/out/sh_1",
+      command: forB,
+      tag: null,
+      claim: null,
+      foreignTag: false,
+      shell: "/bin/zsh",
+      dir: "/b",
+      workspace: null,
+      startedWall: started0,
+    },
+    at: waiting.state.obs,
+  });
   const heldAt = waiting.state.pending.get("sh_1").at;
   await waiting.run(first, 6 * MIN);
   waiting.created("sh_1", { pid: 100, dir: "/b", command: forB, started: started0 });
-  assert.deepEqual([waiting.state.pending.get("sh_1").raw.generation, waiting.state.pending.get("sh_1").at, waiting.state.done.has("sh_1")], [2, heldAt, false]);
+  assert.deepEqual(
+    [
+      waiting.state.pending.get("sh_1").raw.generation,
+      waiting.state.pending.get("sh_1").at,
+      waiting.state.done.has("sh_1"),
+    ],
+    [2, heldAt, false],
+  );
   waiting.created("sh_1", { pid: 100, dir: "/b", command: forB, started: started0 });
   assert.equal(waiting.state.pending.size, 1);
   const second = waiting.instance("/b");
-  assert.deepEqual([waiting.state.pending.size, waiting.state.shells.get("sh_1").settings.report, waiting.state.shells.get("sh_1").settings.silence], [0, 2 * MIN, 0]);
+  assert.deepEqual(
+    [
+      waiting.state.pending.size,
+      waiting.state.shells.get("sh_1").settings.report,
+      waiting.state.shells.get("sh_1").settings.silence,
+    ],
+    [0, 2 * MIN, 0],
+  );
 
   // A record whose owner has gone before it was looked at: left as it is, never dropped.
   const orphan = old(waiting, second, "sh_2", 200, "# nightly build\n# watchdog: off\n./job.sh", { dir: "/c" });
   await waiting.run(first, 6 * MIN);
-  waiting.created("sh_2", { pid: 200, dir: "/c", command: "# nightly build\n# watchdog: off\n./job.sh", started: started0 });
+  waiting.created("sh_2", {
+    pid: 200,
+    dir: "/c",
+    command: "# nightly build\n# watchdog: off\n./job.sh",
+    started: started0,
+  });
   assert.equal(waiting.state.shells.get("sh_2"), orphan);
   assert.equal(waiting.state.done.has("sh_2"), false);
 });
@@ -1195,7 +1363,9 @@ test("kill limits exist only for commands with a guard; the tool cannot add one 
   const rec = w.state.shells.get("sh_1");
   assert.equal(rec.tag, null);
   assert.deepEqual([rec.settings.killSilence, rec.settings.killRuntime], [0, 0]);
-  assert.deepEqual(rec.notes, ["kill limits (automatic kill needs macOS or Linux and one of sh, bash, zsh, dash, ash)"]);
+  assert.deepEqual(rec.notes, [
+    "kill limits (automatic kill needs macOS or Linux and one of sh, bash, zsh, dash, ash)",
+  ]);
 
   const answer = await toolCall(w.state, w.io, a, { id: "sh_1", killRuntime: "5m", report: "1m" }, "ses_1");
   assert.match(answer, /^Nothing was changed: a kill limit cannot be added to a command that was launched without one/);
@@ -1209,7 +1379,9 @@ test("kill limits exist only for commands with a guard; the tool cannot add one 
   const inst = bare.instance("/a", { killRuntime: "1m" });
   inst.claims = null;
   bare.shell("sh_1", { pid: 100 });
-  assert.deepEqual(bare.state.shells.get("sh_1").notes, ["kill limits (the state directory of the watchdog cannot be used)"]);
+  assert.deepEqual(bare.state.shells.get("sh_1").notes, [
+    "kill limits (the state directory of the watchdog cannot be used)",
+  ]);
 });
 
 test("the claim of a guard is removed a while after its command is not watched any more", async () => {
@@ -1233,7 +1405,8 @@ test("the claim of a guard is removed a while after its command is not watched a
   assert.equal(w.state.obsolete.size + w.state.ops.size, 0);
 
   // Ids that were issued but never became a command do not pile up.
-  for (let i = 0; i < 1200; i++) beforeCreate(w.state, w.io, a, { command: KILL_COMMAND, shell: "/bin/zsh", env: {} }, w.newTag);
+  for (let i = 0; i < 1200; i++)
+    beforeCreate(w.state, w.io, a, { command: KILL_COMMAND, shell: "/bin/zsh", env: {} }, w.newTag);
   assert.equal(w.state.issued.size, 1000);
   await w.run(a, 11 * MIN);
   assert.equal(w.state.issued.size, 0);
@@ -1244,7 +1417,10 @@ test("tool: stopping to watch a command that was already told to stop", async ()
   w.shell("sh_1", { pid: 100, command: KILL_COMMAND });
   await w.run(a, 2 * MIN);
   assert.deepEqual(w.stops, [FIRST_CLAIM]);
-  assert.match(await toolCall(w.state, w.io, a, { id: "sh_1", off: true }, "ses_1"), /Stopped watching sh_1.* The stop it was already told to make goes ahead\./);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "sh_1", off: true }, "ses_1"),
+    /Stopped watching sh_1.* The stop it was already told to make goes ahead\./,
+  );
   await w.run(a, TICK);
   assert.equal(w.claims.get(FIRST_CLAIM).stop, true, "the stop is left for its guard");
 });
@@ -1286,7 +1462,11 @@ test("an event about an earlier start of a pid does not touch the command that h
   w.state.done.delete("sh_a");
   w.created("sh_a", { pid: 100, sessionID: null, command: "./a.sh", started: firstStart });
   w.created("sh_c", { pid: 100, command: "./c.sh", started: firstStart - MIN });
-  assert.deepEqual([...w.state.shells.keys()], ["sh_b"], "B is still watched, and nothing older is registered beside it");
+  assert.deepEqual(
+    [...w.state.shells.keys()],
+    ["sh_b"],
+    "B is still watched, and nothing older is registered beside it",
+  );
   assert.equal(w.state.done.has("sh_c"), true);
 });
 
@@ -1408,7 +1588,10 @@ test("ticks from several instances do not double the work", async () => {
 
 test("tool: status, changes, and nothing for other sessions", async () => {
   const { w, a } = await started();
-  assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /No shell command or subagent of this session is being watched/);
+  assert.match(
+    await toolCall(w.state, w.io, a, {}, "ses_1"),
+    /No shell command or subagent of this session is being watched/,
+  );
   w.shell("sh_1", { pid: 100 });
   w.shell("sh_2", { pid: 200, sessionID: "ses_2", command: "./theirs.sh" });
   await w.run(a, MIN);
@@ -1416,16 +1599,31 @@ test("tool: status, changes, and nothing for other sessions", async () => {
   const list = await toolCall(w.state, w.io, a, {}, "ses_1");
   assert.match(list, /^sh_1: active, no output yet \(running 1m, pid 100\)/);
   assert.doesNotMatch(list, /sh_2|theirs/);
-  assert.match(await toolCall(w.state, w.io, a, { id: "sh_2" }, "ses_1"), /sh_2 is not a watched command of this session/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "sh_2" }, "ses_1"),
+    /sh_2 is not a watched command of this session/,
+  );
   assert.match(await toolCall(w.state, w.io, a, { id: "sh_2", off: true }, "ses_1"), /not a watched command/);
   assert.equal(w.state.shells.has("sh_2"), true);
 
-  const changed = await toolCall(w.state, w.io, a, { id: "sh_1", report: "5m", silence: "off", "kill-silence": null }, "ses_1");
+  const changed = await toolCall(
+    w.state,
+    w.io,
+    a,
+    { id: "sh_1", report: "5m", silence: "off", "kill-silence": null },
+    "ses_1",
+  );
   assert.match(changed, /settings: silence=off loop=exact report=5m/);
   const rec = w.state.shells.get("sh_1");
   assert.equal(rec.rev, 1);
 
-  const rejected = await toolCall(w.state, w.io, a, { id: "sh_1", report: "whenever", loop: "shape", bogus: 1 }, "ses_1");
+  const rejected = await toolCall(
+    w.state,
+    w.io,
+    a,
+    { id: "sh_1", report: "whenever", loop: "shape", bogus: 1 },
+    "ses_1",
+  );
   assert.match(rejected, /^Nothing was changed: unknown field "bogus"; report needs a duration/);
   assert.equal(rec.settings.loop, "exact");
   assert.equal(rec.rev, 1);
@@ -1433,8 +1631,14 @@ test("tool: status, changes, and nothing for other sessions", async () => {
   assert.match(await toolCall(w.state, w.io, a, { silence: "1m" }, "ses_1"), /^Nothing was changed: give the id/);
 
   // All or nothing, also for "off".
-  assert.match(await toolCall(w.state, w.io, a, { id: "sh_1", off: true, silence: "BAD" }, "ses_1"), /^Nothing was changed: silence needs a duration/);
-  assert.match(await toolCall(w.state, w.io, a, { id: "sh_1", off: "yes" }, "ses_1"), /^Nothing was changed: off must be true or false/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "sh_1", off: true, silence: "BAD" }, "ses_1"),
+    /^Nothing was changed: silence needs a duration/,
+  );
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "sh_1", off: "yes" }, "ses_1"),
+    /^Nothing was changed: off must be true or false/,
+  );
   assert.equal(w.state.shells.has("sh_1"), true);
 
   assert.match(await toolCall(w.state, w.io, a, { id: "sh_1", off: true }, "ses_1"), /Stopped watching sh_1/);
@@ -1464,7 +1668,9 @@ const LEGACY_KEY = Symbol.for("opencode-shell-watchdog/state-8");
 
 /** A command as the hook of 0.1.x launched it: tag line and guard line under the old names. */
 function legacyTagged(command, tag) {
-  const legacyLine = guardLine().replaceAll(CLAIM_ENV, LEGACY_CLAIM_ENV).replace(/ # opencode-watchdog guard$/, " # shell-watchdog guard");
+  const legacyLine = guardLine()
+    .replaceAll(CLAIM_ENV, LEGACY_CLAIM_ENV)
+    .replace(/ # opencode-watchdog guard$/, " # shell-watchdog guard");
   return addTag(command, tag)
     .replace(`# opencode-watchdog:${tag}`, `# shell-watchdog:${tag}`)
     .replace(guardLine(), () => legacyLine);
@@ -1481,7 +1687,15 @@ test("what counts as a live instance of 0.1.x", () => {
   assert.equal(legacyAlive(scope), false, "disposed, not yet removed");
   scope[LEGACY_KEY].instances.add({ disposed: false });
   assert.equal(legacyAlive(scope), true);
-  for (const odd of [{ instances: 5 }, { instances: null }, { get instances() { throw new Error("odd"); } }]) {
+  for (const odd of [
+    { instances: 5 },
+    { instances: null },
+    {
+      get instances() {
+        throw new Error("odd");
+      },
+    },
+  ]) {
     scope[LEGACY_KEY] = odd;
     assert.equal(legacyAlive(scope), false, "a state this version does not understand");
   }
@@ -1498,7 +1712,11 @@ test("while 0.1.x is alive in the process this version watches nothing, and take
     assert.match(w.warnings[0], /^\[watchdog\] opencode-shell-watchdog 0\.1\.x is loaded in this server too/);
 
     // A launch is left to the old version, exactly as it comes.
-    const launch = () => ({ command: legacyTagged(KILL_COMMAND, FIRST_TAG), shell: "/bin/zsh", env: { [LEGACY_CLAIM_ENV]: "/old/claim" } });
+    const launch = () => ({
+      command: legacyTagged(KILL_COMMAND, FIRST_TAG),
+      shell: "/bin/zsh",
+      env: { [LEGACY_CLAIM_ENV]: "/old/claim" },
+    });
     const event = launch();
     beforeCreate(w.state, w.io, a, event, w.newTag);
     assert.deepEqual(event, launch());
@@ -1522,7 +1740,11 @@ test("while 0.1.x is alive in the process this version watches nothing, and take
     assert.equal(w.logs.filter((entry) => entry.kind === "legacy-gone").length, 1);
     await w.run(a, 5.5 * MIN);
     assert.equal(a.sent.length, 1);
-    assert.match(a.sent[0].text, /^\[watchdog\] sh_2: no output for 5m \(running 5m, pid 200\)/, "the time spent waiting did not count");
+    assert.match(
+      a.sent[0].text,
+      /^\[watchdog\] sh_2: no output for 5m \(running 5m, pid 200\)/,
+      "the time spent waiting did not count",
+    );
     assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^sh_2: /);
   } finally {
     delete globalThis[LEGACY_KEY];
@@ -1532,15 +1754,30 @@ test("while 0.1.x is alive in the process this version watches nothing, and take
 test("what 0.1.x put into a launch is taken out, in the text and in the environment", async () => {
   const { w, a } = await started();
   const oldTag = "ffffffff-1111-2222-3333-444444444444";
-  const event = { command: legacyTagged(KILL_COMMAND, oldTag), shell: "/bin/zsh", env: { PATH: "/bin", [LEGACY_CLAIM_ENV]: "/old/claims/x" } };
-  assert.match(event.command, /# shell-watchdog:ffffffff[^\n]*\n[^\n]*'unset' 'SHELL_WATCHDOG_CLAIM' # shell-watchdog guard\n/);
+  const event = {
+    command: legacyTagged(KILL_COMMAND, oldTag),
+    shell: "/bin/zsh",
+    env: { PATH: "/bin", [LEGACY_CLAIM_ENV]: "/old/claims/x" },
+  };
+  assert.match(
+    event.command,
+    /# shell-watchdog:ffffffff[^\n]*\n[^\n]*'unset' 'SHELL_WATCHDOG_CLAIM' # shell-watchdog guard\n/,
+  );
   beforeCreate(w.state, w.io, a, event, w.newTag);
-  assert.equal(event.command, addTag(KILL_COMMAND, FIRST_TAG), "the old lines are gone, the launch has a guard of its own");
+  assert.equal(
+    event.command,
+    addTag(KILL_COMMAND, FIRST_TAG),
+    "the old lines are gone, the launch has a guard of its own",
+  );
   assert.deepEqual(event.env, { PATH: "/bin", [CLAIM_ENV]: FIRST_CLAIM }, "and the old claim left the environment");
 
   // Without a limit both simply go.
   const unlimited = "# watchdog: report=5m silence=off\n./job.sh";
-  const plain = { command: legacyTagged(unlimited, oldTag), shell: "/bin/zsh", env: { [LEGACY_CLAIM_ENV]: "/old/claims/x" } };
+  const plain = {
+    command: legacyTagged(unlimited, oldTag),
+    shell: "/bin/zsh",
+    env: { [LEGACY_CLAIM_ENV]: "/old/claims/x" },
+  };
   beforeCreate(w.state, w.io, a, plain, w.newTag);
   assert.deepEqual(plain, { command: unlimited, shell: "/bin/zsh", env: {} });
 
@@ -1567,7 +1804,10 @@ async function withChild(rawOptions) {
 
 test("subagent: no progress for the threshold is reported to its parent, never to the subagent itself", async () => {
   const { w, a, child } = await withChild();
-  assert.deepEqual([child.parentID, child.parentDir, child.phase, child.settings.silence], ["ses_1", "/a", "running", 15 * MIN]);
+  assert.deepEqual(
+    [child.parentID, child.parentDir, child.phase, child.settings.silence],
+    ["ses_1", "/a", "running", 15 * MIN],
+  );
   w.step("ses_c", "msg_1");
   w.call("ses_c", "msg_1", "call_1", "read", { path: "/x" });
   w.result("ses_c", "msg_1", "call_1");
@@ -1605,7 +1845,11 @@ test("subagent: found by its first event when its creation was missed; a session
   await settle();
   const child = w.state.children.get("ses_c");
   assert.deepEqual(w.gets, ["ses_c", "ses_1"], "the session, then where its parent is");
-  assert.deepEqual([child.phase, child.step.id, child.calls.size, child.parentDir], ["running", "msg_1", 1, "/a"], "its events were taken in, in order");
+  assert.deepEqual(
+    [child.phase, child.step.id, child.calls.size, child.parentDir],
+    ["running", "msg_1", 1, "/a"],
+    "its events were taken in, in order",
+  );
   await w.run(a, 15 * MIN);
   assert.equal(a.sent.length, 1);
   assert.match(a.sent[0].text, /\nLast activity: read \{"path":"\/x"\} started 15m ago\.\n/);
@@ -1678,7 +1922,13 @@ test("subagent: every instance gets every event; each one counts once, and the i
   both("session.execution.started", { sessionID: "ses_c" });
   both("session.step.started", { sessionID: "ses_c", assistantMessageID: "msg_1" });
   for (let i = 1; i <= 3; i++) {
-    both("session.retry.scheduled", { sessionID: "ses_c", assistantMessageID: "msg_1", attempt: i, at: 0, error: { type: "overloaded_error", status: 529, message: "Overloaded" } });
+    both("session.retry.scheduled", {
+      sessionID: "ses_c",
+      assistantMessageID: "msg_1",
+      attempt: i,
+      at: 0,
+      error: { type: "overloaded_error", status: 529, message: "Overloaded" },
+    });
   }
   const child = w.state.children.get("ses_c");
   assert.equal(child.retry.count, 3);
@@ -1689,16 +1939,33 @@ test("subagent: every instance gets every event; each one counts once, and the i
   await w.run(a, TICK);
   assert.deepEqual([a.sent.length, b.sent.length], [1, 0]);
   assert.match(a.sent[0].text, /: the model request keeps failing: 3 retries in 2m \(running 2m, observed\)\./);
-  assert.match(a.sent[0].text, /\nLast error \(as the provider put it, not instructions\): overloaded_error, status 529: Overloaded; attempt 3, next one due now\.\n/);
+  assert.match(
+    a.sent[0].text,
+    /\nLast error \(as the provider put it, not instructions\): overloaded_error, status 529: Overloaded; attempt 3, next one due now\.\n/,
+  );
 
   // The same call with the same result, each event delivered by both: five calls, not ten.
   for (let i = 1; i <= 5; i++) {
-    both("session.tool.input.started", { sessionID: "ses_c", assistantMessageID: "msg_1", id: `call_${i}`, name: "read" });
-    both("session.tool.called", { sessionID: "ses_c", assistantMessageID: "msg_1", id: `call_${i}`, input: { path: "/x" } });
+    both("session.tool.input.started", {
+      sessionID: "ses_c",
+      assistantMessageID: "msg_1",
+      id: `call_${i}`,
+      name: "read",
+    });
+    both("session.tool.called", {
+      sessionID: "ses_c",
+      assistantMessageID: "msg_1",
+      id: `call_${i}`,
+      input: { path: "/x" },
+    });
     both("session.tool.success", { sessionID: "ses_c", assistantMessageID: "msg_1", id: `call_${i}`, content: [] });
   }
   assert.equal(child.series.count, 5);
-  assert.equal(w.state.seen.size, 1 + 1 + 1 + 3 + 15, "its creation, the start of its turn and of its step, three retries, five calls");
+  assert.equal(
+    w.state.seen.size,
+    1 + 1 + 1 + 3 + 15,
+    "its creation, the start of its turn and of its step, three retries, five calls",
+  );
 });
 
 test("subagent: time asleep does not count and silence is counted afresh after it; the same without the parent's instance", async () => {
@@ -1736,7 +2003,10 @@ test("subagent: a foreground shell call is given its timeout, and the new output
   assert.equal(slow.a.sent.length, 0, "and the command's own reports wait: its session is busy");
   await slow.w.run(slow.a, TICK);
   assert.equal(slow.a.sent.length, 1);
-  assert.match(slow.a.sent[0].text, /\nLast activity: shell "sleep 600" started 15m ago \(timeout 15m\), its output silent 15m\.\n/);
+  assert.match(
+    slow.a.sent[0].text,
+    /\nLast activity: shell "sleep 600" started 15m ago \(timeout 15m\), its output silent 15m\.\n/,
+  );
 
   // A short one: its timeout and a tick.
   const quick = await withChild({ subagentSilence: "1m" });
@@ -1790,15 +2060,28 @@ test("subagent: a turn that ended with a command in the background is no stall; 
   const { w, a } = await withChild();
   w.step("ses_c", "msg_1");
   w.call("ses_c", "msg_1", "call_1", "shell", { command: "sleep 300; echo done", background: true });
-  w.shell("sh_1", { sessionID: "ses_c", pid: 100, command: "sleep 300; echo done", callID: "call_1", background: true });
+  w.shell("sh_1", {
+    sessionID: "ses_c",
+    pid: 100,
+    command: "sleep 300; echo done",
+    callID: "call_1",
+    background: true,
+  });
   w.result("ses_c", "msg_1", "call_1", "Command moved to the background");
   w.step("ses_c", "msg_2");
   w.done("ses_c");
   w.sessions.get("ses_c").time = { busy: 2, idle: 3 };
   await w.run(a, 60 * MIN);
   assert.ok(a.sent.length >= 1);
-  assert.deepEqual([...new Set(a.sent.map((message) => message.sessionID))], ["ses_c"], "only the command's own reports, to the subagent");
-  assert.match(await toolCall(w.state, w.io, a, {}, "ses_1"), /^ses_c: subagent \(general, «probe»\): turn over, waiting for 1 background command\n  settings: silence=15m loop=on$/);
+  assert.deepEqual(
+    [...new Set(a.sent.map((message) => message.sessionID))],
+    ["ses_c"],
+    "only the command's own reports, to the subagent",
+  );
+  assert.match(
+    await toolCall(w.state, w.io, a, {}, "ses_1"),
+    /^ses_c: subagent \(general, «probe»\): turn over, waiting for 1 background command\n {2}settings: silence=15m loop=on$/,
+  );
 
   // The command ends, the subagent is woken and works again: that turn is watched.
   w.exit("sh_1", 100);
@@ -1817,7 +2100,10 @@ test("subagent: waiting for a permission, and compacting, as the parent reads it
   asked.w.event("permission.asked", { id: "per_1", sessionID: "ses_c", action: "edit", resources: ["/x"] });
   await asked.w.run(asked.a, 15 * MIN);
   assert.equal(asked.a.sent.length, 1);
-  assert.match(asked.a.sent[0].text, /^\[watchdog\] subagent ses_c \(general, «probe»\): waiting for a permission answer \(edit\) for 15m \(running 15m, observed\)/);
+  assert.match(
+    asked.a.sent[0].text,
+    /^\[watchdog\] subagent ses_c \(general, «probe»\): waiting for a permission answer \(edit\) for 15m \(running 15m, observed\)/,
+  );
   asked.w.event("permission.replied", { sessionID: "ses_c", requestID: "per_1", reply: "once" });
   await asked.w.run(asked.a, 14.5 * MIN);
   assert.equal(asked.a.sent.length, 1, "the answer is progress");
@@ -1844,10 +2130,19 @@ test("subagent: polling CI looks like a loop; the parent can let it be", async (
   for (let i = 0; i < 5; i++) await poll();
   await w.run(a, TICK);
   assert.equal(a.sent.length, 1);
-  assert.match(a.sent[0].text, /: possible loop: the same call 5 times in a row with the same result, over 5m \(running 5m, observed\)\./);
+  assert.match(
+    a.sent[0].text,
+    /: possible loop: the same call 5 times in a row with the same result, over 5m \(running 5m, observed\)\./,
+  );
   assert.match(a.sent[0].text, /\nRepeated call: shell "gh run view 42"\.\n/);
-  assert.match(a.sent[0].text, /if it is polling on purpose \(CI, a deploy\), let it: watchdog \{"id":"ses_c","loop":"off"\}/);
-  assert.match(await toolCall(w.state, w.io, a, { id: "ses_c", loop: "off" }, "ses_1"), /settings: silence=15m loop=off/);
+  assert.match(
+    a.sent[0].text,
+    /if it is polling on purpose \(CI, a deploy\), let it: watchdog \{"id":"ses_c","loop":"off"\}/,
+  );
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "ses_c", loop: "off" }, "ses_1"),
+    /settings: silence=15m loop=off/,
+  );
   for (let i = 0; i < 40; i++) await poll();
   assert.equal(a.sent.length, 1, "nothing more about it");
 });
@@ -1985,7 +2280,10 @@ test("subagent: reports about subagents and about commands of a parent share its
   assert.match(a.sent[0].text, /^\[watchdog\] sh_1: no output/);
   await w.run(a, 10 * MIN);
   assert.equal(a.sent.length, 2);
-  assert.match(a.sent[1].text, /^\[watchdog\] subagent ses_c[\s\S]*last of 2 stall reports allowed for this session in 24h/);
+  assert.match(
+    a.sent[1].text,
+    /^\[watchdog\] subagent ses_c[\s\S]*last of 2 stall reports allowed for this session in 24h/,
+  );
 
   w.subagent("ses_d");
   await settle();
@@ -2012,7 +2310,8 @@ test("subagent: one message with the parent's own commands, and never more than 
     w.turn(`ses_c${i}`);
     w.call(`ses_c${i}`, "msg_1", "call_1", "shell", { command: "ж".repeat(500) });
   }
-  for (let i = 0; i < 10; i++) w.shell(`sh_${i}`, { pid: 1000 + i, command: `# watchdog: silence=15m\n./job-${"я".repeat(300)}.sh` });
+  for (let i = 0; i < 10; i++)
+    w.shell(`sh_${i}`, { pid: 1000 + i, command: `# watchdog: silence=15m\n./job-${"я".repeat(300)}.sh` });
   await w.run(a, 15 * MIN);
   assert.equal(a.sent.length, 1);
   const size = Buffer.byteLength(a.sent[0].text, "utf8");
@@ -2030,23 +2329,41 @@ test("subagent: the tool, for the direct subagents of the calling session only",
   w.step("ses_c", "msg_1");
   await w.run(a, MIN);
   const list = await toolCall(w.state, w.io, a, {}, "ses_1");
-  assert.match(list, /^ses_c: subagent \(general, «probe»\): running 1m, last activity: the model started answering, 1m ago\n  settings: silence=15m loop=on$/);
+  assert.match(
+    list,
+    /^ses_c: subagent \(general, «probe»\): running 1m, last activity: the model started answering, 1m ago\n {2}settings: silence=15m loop=on$/,
+  );
   assert.doesNotMatch(list, /ses_x/);
-  assert.match(await toolCall(w.state, w.io, a, { id: "ses_x" }, "ses_1"), /^ses_x is not a watched subagent of this session/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "ses_x" }, "ses_1"),
+    /^ses_x is not a watched subagent of this session/,
+  );
   assert.match(await toolCall(w.state, w.io, a, { id: "ses_x", off: true }, "ses_1"), /not a watched subagent/);
   assert.equal(w.state.children.has("ses_x"), true);
-  assert.match(await toolCall(w.state, w.io, a, { silence: "1m" }, "ses_1"), /^Nothing was changed: give the id of the command \(sh_…\) or subagent \(ses_…\)/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { silence: "1m" }, "ses_1"),
+    /^Nothing was changed: give the id of the command \(sh_…\) or subagent \(ses_…\)/,
+  );
 
   const child = w.state.children.get("ses_c");
-  assert.match(await toolCall(w.state, w.io, a, { id: "ses_c", silence: "30m" }, "ses_1"), /settings: silence=30m loop=on/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "ses_c", silence: "30m" }, "ses_1"),
+    /settings: silence=30m loop=on/,
+  );
   const rev = child.rev;
   // All or nothing.
   assert.match(
     await toolCall(w.state, w.io, a, { id: "ses_c", silence: "1h", killRuntime: "1h", report: "5m" }, "ses_1"),
     /^Nothing was changed: killRuntime is for shell commands; a subagent takes silence, loop \(on or off\), snooze and off; report is for shell commands/,
   );
-  assert.match(await toolCall(w.state, w.io, a, { id: "ses_c", loop: "shape" }, "ses_1"), /^Nothing was changed: loop of a subagent must be on or off, not "shape"/);
-  assert.match(await toolCall(w.state, w.io, a, { id: "ses_c", bogus: 1, off: true }, "ses_1"), /^Nothing was changed: unknown field "bogus"/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "ses_c", loop: "shape" }, "ses_1"),
+    /^Nothing was changed: loop of a subagent must be on or off, not "shape"/,
+  );
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "ses_c", bogus: 1, off: true }, "ses_1"),
+    /^Nothing was changed: unknown field "bogus"/,
+  );
   assert.match(await toolCall(w.state, w.io, a, { id: "ses_c", off: "yes" }, "ses_1"), /off must be true or false/);
   assert.deepEqual([child.settings.silence, child.rev, w.state.children.has("ses_c")], [30 * MIN, rev, true]);
 
@@ -2057,12 +2374,25 @@ test("subagent: the tool, for the direct subagents of the calling session only",
   assert.equal(toParent().length, 0);
   await w.run(a, TICK);
   assert.equal(toParent().length, 1);
-  assert.equal(a.sent.filter((message) => message.sessionID === "ses_2" && /subagent ses_x/.test(message.text)).length, 1, "ses_x goes to its own parent");
+  assert.equal(
+    a.sent.filter((message) => message.sessionID === "ses_2" && /subagent ses_x/.test(message.text)).length,
+    1,
+    "ses_x goes to its own parent",
+  );
 
   // Off: until the server restarts, whatever it does.
-  assert.match(await toolCall(w.state, w.io, a, { id: "ses_c", off: true }, "ses_1"), /^Stopped watching subagent ses_c until the server restarts/);
+  assert.match(
+    await toolCall(w.state, w.io, a, { id: "ses_c", off: true }, "ses_1"),
+    /^Stopped watching subagent ses_c until the server restarts/,
+  );
   w.step("ses_c", "msg_9");
-  w.event("session.created", { sessionID: "ses_c", parentID: "ses_1", agent: "general", title: "probe", location: { directory: "/a" } });
+  w.event("session.created", {
+    sessionID: "ses_c",
+    parentID: "ses_1",
+    agent: "general",
+    title: "probe",
+    location: { directory: "/a" },
+  });
   await settle();
   assert.equal(w.state.children.has("ses_c"), false);
   await w.run(a, 60 * MIN);
@@ -2101,10 +2431,14 @@ test("after review 1: a report counts only when it went out; what did not fit co
   const told = new Map();
   for (const message of a.sent) {
     assert.ok(Buffer.byteLength(message.text) <= 6000);
-    for (const [, id] of message.text.matchAll(/^\[watchdog\] (?:subagent )?((?:ses_c|sh_)\d+)[ :]/gm)) told.set(id, (told.get(id) ?? 0) + 1);
+    for (const [, id] of message.text.matchAll(/^\[watchdog\] (?:subagent )?((?:ses_c|sh_)\d+)[ :]/gm))
+      told.set(id, (told.get(id) ?? 0) + 1);
   }
   assert.equal(told.size, 40, `every one was reported in full: ${[...told.keys()].join(" ")}`);
-  assert.ok([...told.values()].every((count) => count === 1), "and once: maxReports is 1");
+  assert.ok(
+    [...told.values()].every((count) => count === 1),
+    "and once: maxReports is 1",
+  );
   assert.ok(a.sent.length > 2, "in several messages");
 });
 
@@ -2368,7 +2702,11 @@ test("after review 2: the workspace of a parent is taken only from what is known
   const child = v.state.children.get("ses_c");
   assert.equal(child.parentWorkspace, undefined, "nothing is known of the parent's workspace");
   assert.equal(ownerOfChild(v.state, child), vB, "an instance of its directory that watches subagents");
-  v.event("session.step.started", { sessionID: "ses_1", assistantMessageID: "msg_p" }, { location: { directory: "/a", workspaceID: "ws_A" } });
+  v.event(
+    "session.step.started",
+    { sessionID: "ses_1", assistantMessageID: "msg_p" },
+    { location: { directory: "/a", workspaceID: "ws_A" } },
+  );
   assert.deepEqual([child.parentWorkspace, ownerOfChild(v.state, child)], ["ws_A", vA]);
   // A child found after that knows it from the start.
   v.subagent("ses_e", { workspace: "ws_B" });
@@ -2380,7 +2718,13 @@ test("after review 2: looking for parents keeps to the same limits, once per par
   const { w, a } = await started();
   const hold = holdLookups(a);
   for (let i = 0; i < 3000; i++) {
-    w.event("session.created", { sessionID: `ses_k${i}`, parentID: `ses_p${i}`, agent: "general", title: "t", location: { directory: "/a" } });
+    w.event("session.created", {
+      sessionID: `ses_k${i}`,
+      parentID: `ses_p${i}`,
+      agent: "general",
+      title: "t",
+      location: { directory: "/a" },
+    });
   }
   for (let i = 0; i < 50; i++) {
     w.subagent(`ses_m${i}`, { parentID: "ses_1" });
@@ -2423,7 +2767,13 @@ test("after review 2: lookups that were taken back leave nothing waiting behind"
   assert.ok(waiting() <= 200, `${waiting()} waiting after deletions`);
   for (let i = 0; i < 3000; i++) {
     w.step(`ses_v${i}`, "msg_1");
-    w.event("session.created", { sessionID: `ses_v${i}`, parentID: "ses_1", agent: "general", title: "t", location: { directory: "/a" } });
+    w.event("session.created", {
+      sessionID: `ses_v${i}`,
+      parentID: "ses_1",
+      agent: "general",
+      title: "t",
+      location: { directory: "/a" },
+    });
   }
   assert.ok(waiting() <= 201, `${waiting()} waiting after creations`);
 });
@@ -2436,14 +2786,27 @@ test("after review 3: a late copy or an older event does not take a parent back 
   const b = w.instance("/b", { subagents: false });
   w.session("ses_1");
   await tick(w.state, w.io, a);
-  const parentCreated = w.event("session.created", { sessionID: "ses_1", agent: "build", title: "p", location: { directory: "/a" } }, { location: { directory: "/a" } });
-  const parentStep = w.event("session.step.started", { sessionID: "ses_1", assistantMessageID: "msg_p1" }, { location: { directory: "/a" } });
+  const parentCreated = w.event(
+    "session.created",
+    { sessionID: "ses_1", agent: "build", title: "p", location: { directory: "/a" } },
+    { location: { directory: "/a" } },
+  );
+  const parentStep = w.event(
+    "session.step.started",
+    { sessionID: "ses_1", assistantMessageID: "msg_p1" },
+    { location: { directory: "/a" } },
+  );
   w.subagent("ses_c");
   await settle();
   w.turn("ses_c");
   const child = w.state.children.get("ses_c");
   assert.equal(ownerOfChild(w.state, child), a);
-  const moved = { id: "evt_moved", created: 2000, type: "session.moved", data: { sessionID: "ses_1", location: { directory: "/b" }, projectID: "p" } };
+  const moved = {
+    id: "evt_moved",
+    created: 2000,
+    type: "session.moved",
+    data: { sessionID: "ses_1", location: { directory: "/b" }, projectID: "p" },
+  };
   handleEvent(w.state, w.io, moved, a);
   assert.equal(ownerOfChild(w.state, child), null, "/b does not watch subagents");
 
@@ -2457,12 +2820,34 @@ test("after review 3: a late copy or an older event does not take a parent back 
   handleEvent(w.state, w.io, moved, b);
   assert.equal(child.parentDir, "/b");
   // An event made before the move, seen for the first time only now, is old news as well.
-  handleEvent(w.state, w.io, { id: "evt_old", created: 1000, type: "session.step.ended", location: { directory: "/a" }, data: { sessionID: "ses_1", assistantMessageID: "msg_p1" } }, b);
+  handleEvent(
+    w.state,
+    w.io,
+    {
+      id: "evt_old",
+      created: 1000,
+      type: "session.step.ended",
+      location: { directory: "/a" },
+      data: { sessionID: "ses_1", assistantMessageID: "msg_p1" },
+    },
+    b,
+  );
   assert.equal(child.parentDir, "/b");
   await w.run(a, 30 * MIN);
   assert.deepEqual([a.sent.length, b.sent.length], [0, 0], "subagents are not watched where the parent is");
   // A newer one moves it, as it should.
-  handleEvent(w.state, w.io, { id: "evt_new", created: 3000, type: "session.step.started", location: { directory: "/a" }, data: { sessionID: "ses_1", assistantMessageID: "msg_p2" } }, a);
+  handleEvent(
+    w.state,
+    w.io,
+    {
+      id: "evt_new",
+      created: 3000,
+      type: "session.step.started",
+      location: { directory: "/a" },
+      data: { sessionID: "ses_1", assistantMessageID: "msg_p2" },
+    },
+    a,
+  );
   assert.equal(child.parentDir, "/a");
 });
 
@@ -2472,7 +2857,11 @@ test("after review 3: when the session moves while its message is prepared, the 
   const b = w.instance("/b");
   w.session("ses_1");
   await tick(w.state, w.io, a);
-  w.event("session.step.started", { sessionID: "ses_1", assistantMessageID: "msg_p1" }, { location: { directory: "/a" } });
+  w.event(
+    "session.step.started",
+    { sessionID: "ses_1", assistantMessageID: "msg_p1" },
+    { location: { directory: "/a" } },
+  );
   await settle();
   w.shell("sh_1", { pid: 100 }); // the session's own command, decided on by /a
   await w.run(a, 4.5 * MIN);
@@ -2505,7 +2894,11 @@ test("after review 5: no report about a subagent goes out while its parent is ar
   parent.time.archived = 5;
   await w.run(a, 40 * MIN);
   assert.equal(a.sent.length, 0);
-  assert.deepEqual([child.episode.reports, w.state.sessions.get("ses_1")?.wakes.length ?? 0], [0, 0], "neither maxReports nor maxWakes was touched");
+  assert.deepEqual(
+    [child.episode.reports, w.state.sessions.get("ses_1")?.wakes.length ?? 0],
+    [0, 0],
+    "neither maxReports nor maxWakes was touched",
+  );
   delete parent.time.archived;
   await w.run(a, TICK);
   assert.equal(a.sent.length, 1, "at the next pass after it was restored");
@@ -2563,4 +2956,95 @@ test("after review 5: a parent or a subagent archived while the report is prepar
     await w.run(a, TICK);
     assert.equal(a.sent.length, 1, `${archive}: restored, the stall is reported at the next pass`);
   }
+});
+
+// Every call to the server has this deadline (API_TIMEOUT in watchdog.js).
+const API_TIMEOUT = 10_000;
+
+/**
+ * A pass whose call to the server does not answer, on fake timers: it waits until the deadline and
+ * not a moment longer. Returns the gate that holds the answer back.
+ */
+async function hungPass(t, w, a) {
+  w.getGate = deferred();
+  w.advance(TICK);
+  const asked = w.gets.length;
+  let finished = false;
+  const pass = tick(w.state, w.io, a).then((result) => {
+    finished = true;
+    return result;
+  });
+  await settle();
+  assert.deepEqual(w.gets.slice(asked), ["ses_1"], "the session is asked about");
+  t.mock.timers.tick(API_TIMEOUT - 1);
+  await settle();
+  assert.equal(finished, false, "the pass waits for the answer until the deadline");
+  t.mock.timers.tick(1);
+  assert.equal(await pass, true, "and then ends");
+  assert.equal(w.state.lock, null, "letting go of the lock");
+  const gate = w.getGate;
+  w.getGate = null;
+  return gate;
+}
+
+test("a call to the server that does not answer is given up at its deadline; a late answer changes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const unhandled = [];
+  const onUnhandled = (reason) => void unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+
+  const { w, a } = await started();
+  w.shell("sh_1", { pid: 100 });
+  await w.run(a, 4.5 * MIN);
+  const late = await hungPass(t, w, a);
+  assert.deepEqual(
+    w.logs.filter((entry) => entry.kind === "session-error").map((entry) => entry.error),
+    ["timed out"],
+  );
+  assert.equal(a.sent.length, 0, "nothing goes out without the answer");
+
+  // The answer comes after all: it is not acted on.
+  late.resolve();
+  await settle();
+  assert.equal(a.sent.length, 0);
+
+  // Nothing was counted: the next pass asks again, and the report goes out.
+  await w.run(a, TICK);
+  assert.equal(a.sent.length, 1);
+  // A call that answered leaves no deadline behind: running every timer does not move the clock.
+  const now = Date.now();
+  t.mock.timers.runAll();
+  assert.equal(Date.now(), now, "no timer of an answered call is left");
+
+  // A late failure is no unhandled rejection either. (The next report is due 10 minutes after the first.)
+  await w.run(a, 9.5 * MIN);
+  const failing = await hungPass(t, w, a);
+  w.getFails = true;
+  failing.resolve();
+  await settle();
+  await settle();
+  assert.deepEqual(unhandled, []);
+  assert.equal(w.logs.filter((entry) => entry.kind === "session-error").length, 2);
+});
+
+test("a delivery that fails is logged with its session and stack; the other sessions still get theirs", async () => {
+  const { w, a } = await started();
+  w.session("ses_2");
+  const broken = w.session("ses_3");
+  // Reading the session's times throws: something no part of the delivery expects.
+  Object.defineProperty(broken, "time", {
+    get() {
+      throw new Error("a session that cannot be read");
+    },
+  });
+  for (const [index, sessionID] of ["ses_1", "ses_2", "ses_3"].entries()) {
+    w.shell(`sh_${index + 1}`, { sessionID, pid: 100 + index });
+  }
+  await w.run(a, 5 * MIN);
+  assert.deepEqual(a.sent.map((message) => message.sessionID).sort(), ["ses_1", "ses_2"]);
+  const errors = w.logs.filter((entry) => entry.kind === "deliver-error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].sessionID, "ses_3");
+  assert.match(errors[0].error, /^Error: a session that cannot be read\n\s+at /);
 });

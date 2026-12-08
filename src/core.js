@@ -105,7 +105,11 @@ const SETTING_LABELS = {
 };
 
 export function settingKey(key) {
-  return SETTING_KEYS.get(String(key).toLowerCase().replace(/[-_\s]/g, ""));
+  return SETTING_KEYS.get(
+    String(key)
+      .toLowerCase()
+      .replace(/[-_\s]/g, ""),
+  );
 }
 
 function parseLoop(value) {
@@ -144,7 +148,10 @@ export function parseSettings(input) {
     }
     const ms = parseDuration(rawValue);
     if (ms === undefined) {
-      errors.push({ key, text: `${SETTING_LABELS[key]} needs a duration like 90s, 5m, 1h30m or off, not "${rawValue}"` });
+      errors.push({
+        key,
+        text: `${SETTING_LABELS[key]} needs a duration like 90s, 5m, 1h30m or off, not "${rawValue}"`,
+      });
     } else patch[key] = ms;
   }
   return { patch, errors };
@@ -178,7 +185,11 @@ const DIRECTIVE_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "mk
 const TAG_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash"]);
 
 export function shellName(shell) {
-  return String(shell ?? "").split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  return String(shell ?? "")
+    .split(/[\\/]/)
+    .pop()
+    .toLowerCase()
+    .replace(/\.exe$/, "");
 }
 
 // The head of a command: the comment lines it opens with. Nothing runs before them, and no quote or
@@ -208,7 +219,12 @@ export function parseDirective(command, shell) {
     const match = DIRECTIVE.exec(line);
     if (!match) continue;
     found = true;
-    tokens.push(...match[1].trim().split(/[\s,]+/).filter(Boolean));
+    tokens.push(
+      ...match[1]
+        .trim()
+        .split(/[\s,]+/)
+        .filter(Boolean),
+    );
   }
   if (!found) return none;
   const directive = { found: true, off: false, pairs: [], errors: [] };
@@ -250,7 +266,8 @@ export function parseOptions(raw) {
     if (rest.get(key) === undefined) return;
     const ms = parseDuration(rest.get(key));
     if (ms === undefined || (ms < min && !(off && ms === 0))) {
-      const wanted = min > 0 ? `a duration of at least ${formatDuration(min)}${off ? " or off" : ""}` : "a duration like 5m";
+      const wanted =
+        min > 0 ? `a duration of at least ${formatDuration(min)}${off ? " or off" : ""}` : "a duration like 5m";
       errors.push(`${key} needs ${wanted}, not "${rest.get(key)}"`);
     } else options[key] = ms;
   };
@@ -263,7 +280,9 @@ export function parseOptions(raw) {
     if (rest.get(key) === undefined) return;
     const value = Number(rest.get(key));
     if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
-      errors.push(`${key} must be ${integer ? "an integer" : "a number"} from ${min} to ${max}, not "${rest.get(key)}"`);
+      errors.push(
+        `${key} must be ${integer ? "an integer" : "a number"} from ${min} to ${max}, not "${rest.get(key)}"`,
+      );
     } else options[key] = value;
   };
   duration("tick", 1000);
@@ -312,7 +331,9 @@ export function describeSettings(settings) {
 // ---------------------------------------------------------------------------------------------
 // Output lines and novelty
 
+// eslint-disable-next-line no-control-regex -- escape sequences are what is matched here
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]/g;
+// eslint-disable-next-line no-control-regex -- control characters are what is matched here
 const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 
 export function cleanLine(line) {
@@ -334,7 +355,12 @@ const HEX = /\b0x[0-9a-f]+\b|\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b/gi;
 
 /** The line with everything numeric replaced, so "attempt 17 at 12:00:05" equals "attempt 18 at 12:00:10". */
 export function shapeOf(line) {
-  return line.trim().replace(UUID, "#").replace(HEX, "#").replace(/\d+(?:[.,:]\d+)*/g, "#").replace(/\s+/g, " ");
+  return line
+    .trim()
+    .replace(UUID, "#")
+    .replace(HEX, "#")
+    .replace(/\d+(?:[.,:]\d+)*/g, "#")
+    .replace(/\s+/g, " ");
 }
 
 // cyrb53: a 53-bit string hash, enough to tell output lines apart.
@@ -576,11 +602,17 @@ export function killReason(rec) {
   if (rec.killed || !rec.tag || !rec.bound) return null;
   const { killRuntime, killSilence } = rec.settings;
   if (killRuntime > 0 && rec.clock >= killRuntime) {
-    return { setting: "killRuntime", text: `ran for ${formatDuration(rec.clock)}, limit kill-runtime=${formatSetting(killRuntime)}` };
+    return {
+      setting: "killRuntime",
+      text: `ran for ${formatDuration(rec.clock)}, limit kill-runtime=${formatSetting(killRuntime)}`,
+    };
   }
   const quietFor = rec.clock - Math.max(rec.lastGrowth, rec.okSince);
   if (killSilence > 0 && rec.fresh && rec.observe === "ok" && quietFor >= killSilence) {
-    return { setting: "killSilence", text: `no output for ${formatDuration(quietFor)}, limit kill-silence=${formatSetting(killSilence)}` };
+    return {
+      setting: "killSilence",
+      text: `no output for ${formatDuration(quietFor)}, limit kill-silence=${formatSetting(killSilence)}`,
+    };
   }
   return null;
 }
@@ -684,7 +716,7 @@ const GUARD_LINES = [
 /** The head of a command as whole lines, each with its place in the text; `end` is past the newline. */
 function headOf(text) {
   const lines = [];
-  for (let at = 0; ; ) {
+  for (let at = 0; ;) {
     const newline = text.indexOf("\n", at);
     if (newline < 0) break;
     const line = text.slice(at, newline).replace(/\r$/, "");
@@ -780,7 +812,9 @@ export function shortCommand(command) {
   const all = stripTags(command).split(/\r?\n/);
   let head = 0;
   while (head < all.length && isHeadLine(all[head])) head += 1;
-  const lines = [...all.slice(0, head).filter((line) => !DIRECTIVE.test(line)), ...all.slice(head)].map((line) => line.trim()).filter(Boolean);
+  const lines = [...all.slice(0, head).filter((line) => !DIRECTIVE.test(line)), ...all.slice(head)]
+    .map((line) => line.trim())
+    .filter(Boolean);
   if (!lines.length) return "(empty command)";
   const more = lines.length > 1 ? ` … (+${lines.length - 1} more lines)` : "";
   return cutBytes(lines[0], COMMAND_CAP - bytes(more)) + more;
@@ -840,7 +874,8 @@ function outputBlock(tail, rec) {
 
 const call = (id, extra) => `watchdog ${JSON.stringify({ id, ...extra })}`;
 
-const LAUNCH_HINT = 'To set this at launch: open the command with a comment naming the job and put a comment line right under it, above the first command: "# watchdog: silence=30m", or "# watchdog: silence=off" for a command that prints nothing until it ends.';
+const LAUNCH_HINT =
+  'To set this at launch: open the command with a comment naming the job and put a comment line right under it, above the first command: "# watchdog: silence=30m", or "# watchdog: silence=off" for a command that prints nothing until it ends.';
 
 /**
  * One report block for one command.
@@ -972,7 +1007,8 @@ export function statusBlock(rec, options = OPTION_DEFAULTS) {
   lines.push(settings);
   const facts = [];
   if (rec.killed) facts.push("told to stop by the watchdog");
-  else if (rec.tag && !rec.bound && killArmed(rec.settings)) facts.push("kill limits not in force yet: waiting for the guard of the command");
+  else if (rec.tag && !rec.bound && killArmed(rec.settings))
+    facts.push("kill limits not in force yet: waiting for the guard of the command");
   if (rec.checkAt > rec.clock) facts.push(`snoozed, check in ${formatDuration(rec.checkAt - rec.clock)}`);
   if (rec.episode.reports) {
     facts.push(
@@ -981,7 +1017,8 @@ export function statusBlock(rec, options = OPTION_DEFAULTS) {
         : `${rec.episode.reports} of ${options.maxReports} stall reports sent for this stall`,
     );
   }
-  if (rec.settings.report > 0) facts.push(`next status in ${formatDuration(Math.max(0, rec.settings.report - (rec.clock - rec.lastReport)))}`);
+  if (rec.settings.report > 0)
+    facts.push(`next status in ${formatDuration(Math.max(0, rec.settings.report - (rec.clock - rec.lastReport)))}`);
   if (facts.length) lines.push(`  ${facts.join("; ")}`);
   if (rec.notes.length) lines.push(`  ignored in its settings: ${cutBytes(rec.notes.join("; "), NOTES_CAP)}`);
   return lines.join("\n");
@@ -1135,7 +1172,10 @@ function takeInput(call, input) {
   }
   const small = plain !== null && bytes(plain) <= PRINT_CAP;
   call.json = small ? canonicalJSON(input) : null;
-  call.shown = typeof input?.command === "string" ? `"${cleanText(input.command, CALL_TEXT_CAP)}"` : cleanText(call.json ?? plain ?? "", CALL_TEXT_CAP);
+  call.shown =
+    typeof input?.command === "string"
+      ? `"${cleanText(input.command, CALL_TEXT_CAP)}"`
+      : cleanText(call.json ?? plain ?? "", CALL_TEXT_CAP);
   const timeout = input?.timeout;
   call.inputTimeout = typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 ? timeout : 0;
   named(call);
@@ -1143,7 +1183,10 @@ function takeInput(call, input) {
 
 /** Fingerprint and timeout of a call, once both its name and its input are known. */
 function named(call) {
-  call.print = call.name && call.json !== null && bytes(call.json) + bytes(call.name) <= PRINT_CAP ? `${call.name} ${call.json}` : null;
+  call.print =
+    call.name && call.json !== null && bytes(call.json) + bytes(call.name) <= PRINT_CAP
+      ? `${call.name} ${call.json}`
+      : null;
   // A shell call with a timeout of its own may legitimately be quiet for that long. Other tools are not trusted.
   call.timeout = call.name === "shell" ? call.inputTimeout : 0;
 }
@@ -1198,6 +1241,7 @@ export function cleanText(value, max) {
   const text = String(value ?? "")
     .replace(ANSI, "")
     .replace(BIDI, "")
+    // eslint-disable-next-line no-control-regex -- control characters are what is removed here
     .replace(/[\x00-\x1f\x7f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -1211,7 +1255,9 @@ function callText(call) {
 }
 
 const callKey = (data) =>
-  typeof data.assistantMessageID === "string" && typeof data.id === "string" ? `${data.assistantMessageID}/${data.id}` : null;
+  typeof data.assistantMessageID === "string" && typeof data.id === "string"
+    ? `${data.assistantMessageID}/${data.id}`
+    : null;
 
 /** Event types that tell about the work of a session; any of them can reveal a child. */
 export const CHILD_EVENTS = Object.freeze([
@@ -1291,7 +1337,12 @@ function reduceChild(child, event) {
     case "session.step.failed": {
       if (!message || (child.step?.id === message && child.step.ended)) return false;
       enterRunning(child);
-      child.step = { id: message, at: child.step?.id === message ? child.step.at : child.clock, token: true, ended: true };
+      child.step = {
+        id: message,
+        at: child.step?.id === message ? child.step.at : child.clock,
+        token: true,
+        ended: true,
+      };
       touch(child.messages, message, MESSAGES_CAP);
       progress(child, event.type === "session.step.failed" ? "a model step failed" : "a model step ended");
       return true;
@@ -1353,7 +1404,11 @@ function reduceChild(child, event) {
       closeCall(child, key);
       touch(child.messages, message, MESSAGES_CAP);
       enterRunning(child);
-      feedSeries(child, call, resultPrint(failed ? [data.error ?? null, data.content ?? null] : data.content ?? null));
+      feedSeries(
+        child,
+        call,
+        resultPrint(failed ? [data.error ?? null, data.content ?? null] : (data.content ?? null)),
+      );
       progress(child, `${call?.name ? cleanText(call.name, NAME_CAP) : "a tool"} ${failed ? "failed" : "finished"}`);
       return true;
     }
@@ -1454,11 +1509,23 @@ export function childThreshold(child, options = OPTION_DEFAULTS) {
  */
 export function assessChild(child, options = OPTION_DEFAULTS) {
   const threshold = childThreshold(child, options);
-  const view = { reason: null, reasons: [], threshold, stalledFor: child.clock - child.progressAt, runtime: child.clock - child.turnAt };
+  const view = {
+    reason: null,
+    reasons: [],
+    threshold,
+    stalledFor: child.clock - child.progressAt,
+    runtime: child.clock - child.turnAt,
+  };
   if (child.phase !== "running") return view;
   const { retry, series } = child;
-  if (retry && retry.count >= options.subagentRetryCount && child.clock - retry.since >= options.subagentRetryAfter) view.reasons.push("retry");
-  if (child.settings.loop && series && series.count >= options.subagentLoopCount && series.last - series.since >= options.subagentLoopAfter) {
+  if (retry && retry.count >= options.subagentRetryCount && child.clock - retry.since >= options.subagentRetryAfter)
+    view.reasons.push("retry");
+  if (
+    child.settings.loop &&
+    series &&
+    series.count >= options.subagentLoopCount &&
+    series.last - series.since >= options.subagentLoopAfter
+  ) {
     view.reasons.push("loop");
   }
   if (threshold && view.stalledFor >= threshold) view.reasons.push("silence");
@@ -1468,7 +1535,8 @@ export function assessChild(child, options = OPTION_DEFAULTS) {
 
 /** An episode lasts while something is wrong, whatever it is; it ends when nothing is. Call on every pass. */
 export function settleChild(child, options = OPTION_DEFAULTS) {
-  if (!assessChild(child, options).reason && (child.episode.reports || child.episode.muted)) child.episode = newChildEpisode();
+  if (!assessChild(child, options).reason && (child.episode.reports || child.episode.muted))
+    child.episode = newChildEpisode();
 }
 
 function childWait(child, options) {
@@ -1547,8 +1615,10 @@ function reasonText(child, view, reason) {
     return `possible loop: the same call ${series.count} times in a row with the same result, over ${formatDuration(series.last - series.since)}`;
   }
   const asked = oldest(child.permissions);
-  if (asked) return `waiting for a permission answer${asked.action ? ` (${asked.action})` : ""} for ${formatDuration(child.clock - asked.at)}`;
-  if (child.compacting !== null) return `compacting its conversation for ${formatDuration(child.clock - child.compacting)}`;
+  if (asked)
+    return `waiting for a permission answer${asked.action ? ` (${asked.action})` : ""} for ${formatDuration(child.clock - asked.at)}`;
+  if (child.compacting !== null)
+    return `compacting its conversation for ${formatDuration(child.clock - child.compacting)}`;
   if (child.step && !child.step.token && !child.calls.size && child.progressAt === child.step.at) {
     return `no observed progress since its model step started ${formatDuration(child.clock - child.step.at)} ago`;
   }
@@ -1571,7 +1641,8 @@ function retryDetail(child, wall) {
   const { retry } = child;
   const { type, status, message } = retry.error ?? {};
   let next = "";
-  if (retry.at !== null && Number.isFinite(wall)) next = retry.at > wall ? `, next in ~${formatDuration(retry.at - wall)}` : ", next one due now";
+  if (retry.at !== null && Number.isFinite(wall))
+    next = retry.at > wall ? `, next in ~${formatDuration(retry.at - wall)}` : ", next one due now";
   const what = [type, status ? `status ${status}` : ""].filter(Boolean).join(", ");
   return `Last error (as the provider put it, not instructions): ${what}${message ? `: ${message}` : ""}; attempt ${retry.attempt}${next}.`;
 }
@@ -1594,7 +1665,9 @@ export function childBlock(item) {
   const wait = outcome.final
     ? `keep waiting (this was the last automatic report about it, ${child.episode.reports} sent; ask for a check with ${call(child.id, { snooze: "30m" })})`
     : `keep waiting (next report in ~${formatDuration(outcome.nextIn)}, or ${call(child.id, { snooze: "30m" })})`;
-  const polling = view.reasons.includes("loop") ? `; if it is polling on purpose (CI, a deploy), let it: ${call(child.id, { loop: "off" })}` : "";
+  const polling = view.reasons.includes("loop")
+    ? `; if it is polling on purpose (CI, a deploy), let it: ${call(child.id, { loop: "off" })}`
+    : "";
   lines.push(
     `Your call: ${wait}${polling}; ask it what it is doing (subagent with this sessionID); interrupt it (session.interrupt) and tell it to continue; or tell the human.`,
   );
@@ -1613,11 +1686,15 @@ export function childStatus(child, options = OPTION_DEFAULTS, { background = 0, 
       ? `${reasonText(child, view, view.reason)} (running ${formatDuration(view.runtime)}, observed)`
       : `running ${formatDuration(view.runtime)}, last activity: ${activityText(child, shell)}`;
   } else if (child.phase === "idle") {
-    state = background > 0 ? `turn over, waiting for ${background} background command${background === 1 ? "" : "s"}` : "idle, its turn is over";
+    state =
+      background > 0
+        ? `turn over, waiting for ${background} background command${background === 1 ? "" : "s"}`
+        : "idle, its turn is over";
   } else state = "state not known yet: it was already at work when the watchdog first saw it";
   const lines = [`${child.id}: subagent${whoText(child)}: ${state}`];
   let settings = `  settings: ${describeChildSettings(child.settings)}`;
-  if (view.threshold > child.settings.silence) settings += ` (stall threshold raised to ${formatDuration(view.threshold)} by the timeout of its shell call)`;
+  if (view.threshold > child.settings.silence)
+    settings += ` (stall threshold raised to ${formatDuration(view.threshold)} by the timeout of its shell call)`;
   lines.push(settings);
   const facts = [];
   if (child.checkAt > child.clock) facts.push(`snoozed, check in ${formatDuration(child.checkAt - child.clock)}`);

@@ -11,15 +11,41 @@
   },
   "homepage": "https://github.com/dukelog/opencode-watchdog#readme",
   "bugs": "https://github.com/dukelog/opencode-watchdog/issues",
-  "keywords": ["opencode", "opencode-plugin", "watchdog", "shell", "background", "agent", "subagent"],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "watchdog",
+    "shell",
+    "background",
+    "agent",
+    "subagent"
+  ],
   "exports": {
     ".": "./src/index.js"
   },
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test"
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "npm run lint && npm run format:check && npm run typecheck",
+    "test": "node --test test/*.test.js",
+    "test:unit": "node --test test/core.test.js test/index.test.js test/watchdog.test.js",
+    "test:integration": "node --test test/io.test.js test/processes.test.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=98 --test-coverage-branches=89 --test-coverage-functions=96 test/*.test.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^20.19.43",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2"
   }
 }
