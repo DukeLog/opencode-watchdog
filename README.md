@@ -47,8 +47,8 @@ opencode plugin add @dukelog/opencode-watchdog@latest
 ```
 
 That is all: no configuration is needed. From then on, new shell commands and subagents are watched
-(what it cannot see is listed under [Limits](#limits)). With `@latest` OpenCode also installs new
-versions by itself ([Updating](#updating)).
+(what it cannot see is listed under [Limits](#limits)). New versions come with `opencode plugin update`
+([Updating](#updating)).
 
 The same plugin installs from GitHub as well, `opencode plugin add github:dukelog/opencode-watchdog`;
 keep one entry of it, not both. Not to be confused with the npm package `opencode-watchdog` without the
@@ -456,18 +456,20 @@ What the watchdog cannot do:
 
 ## Updating
 
-An entry `@dukelog/opencode-watchdog@latest` updates by itself: OpenCode looks for a new version when it
-starts and every 24 hours, and if the new one fails to load, the old one keeps running. Without
-`@latest` the entry stays on the version it installed until you update it:
-
 ```sh
-opencode plugin update @dukelog/opencode-watchdog
+opencode plugin check                                     # lists the plugins that have a newer version
+opencode plugin update @dukelog/opencode-watchdog@latest  # or `opencode plugin update` for all of them
 ```
 
-An exact version (`@dukelog/opencode-watchdog@0.3.0`) is pinned. From GitHub, an entry
-`github:dukelog/opencode-watchdog` stays on its version until updated the same way, and
-`github:dukelog/opencode-watchdog#main` follows the repository. Every version on npm is a
-[release](https://github.com/DukeLog/opencode-watchdog/releases) of this repository.
+`plugin update` and `plugin remove` take the entry exactly as it is in `opencode.json`, `@latest` included;
+without it OpenCode answers that the plugin is not configured.
+
+OpenCode's documentation says that an entry with `@latest` updates by itself, when OpenCode starts and
+every 24 hours, and that if the new version fails to load, the old one keeps running. To have a release at
+once, or when `opencode plugin check` still lists the plugin, run the update above. An exact version
+(`@dukelog/opencode-watchdog@0.3.0`) is pinned and skipped by `plugin update`. From GitHub, an entry
+`github:dukelog/opencode-watchdog` stays on its version until it is updated the same way. Every version
+on npm is a [release](https://github.com/DukeLog/opencode-watchdog/releases) of this repository.
 
 To move from GitHub to npm, **replace** the entry `github:dukelog/opencode-watchdog` in `opencode.json`
 with `@dukelog/opencode-watchdog@latest` (do not keep both) and restart OpenCode.
