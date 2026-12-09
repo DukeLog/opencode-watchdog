@@ -465,8 +465,9 @@ opencode plugin update @dukelog/opencode-watchdog@latest  # or `opencode plugin 
 without it OpenCode answers that the plugin is not configured.
 
 OpenCode's documentation says that an entry with `@latest` updates by itself, when OpenCode starts and
-every 24 hours, and that if the new version fails to load, the old one keeps running. To have a release at
-once, or when `opencode plugin check` still lists the plugin, run the update above. An exact version
+every 24 hours, and that if the new version fails to load, the old one keeps running. OpenCode 2.5.0 did
+not do so when its server restarted (0.3.3 to 0.3.4, watched for 3 minutes), so run the update above when a
+release comes out; `opencode plugin list` shows the version in use. An exact version
 (`@dukelog/opencode-watchdog@0.3.0`) is pinned and skipped by `plugin update`. From GitHub, an entry
 `github:dukelog/opencode-watchdog` stays on its version until it is updated the same way. Every version
 on npm is a [release](https://github.com/DukeLog/opencode-watchdog/releases) of this repository.
